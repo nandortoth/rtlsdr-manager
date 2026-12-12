@@ -168,16 +168,18 @@ sessions all its crashes came in the first round, and the following 4,600 cycles
 with nothing changed in the device or the code. Compare builds within the same rounds, and run
 enough cycles for the control to fail several times before reading anything into the others.
 
-**A bad `RTLSDR_LIBRARY_PATH` is silent.** If the path does not exist, or is not a loadable
-library, resolution falls through to the installed copy and nothing is reported. A run you
-believe exercised a patched build may have exercised the system one, and it will look
-perfectly healthy. Both cases were confirmed: a missing file and a text file each produced a
-clean run against the system library.
+**A bad `RTLSDR_LIBRARY_PATH` fails loudly, since 0.9.0.** If the path does not exist, or is
+not a loadable library, the first native call throws `DllNotFoundException` naming the path and
+the reason, and the tools die with it before touching a device (unhandled, exit 134). Before
+0.9.0 resolution fell through to the installed copy without a word: a missing file and a text
+file each produced a clean run against the system library, so a run believed to exercise a
+patched build could have exercised the system one. Remember this when reading results from
+older builds.
 
-The `--library` flag on the `test-*.sh` scripts checks the file exists before running, so the
-scripted paths are safe; a hand-written `RTLSDR_LIBRARY_PATH=` is not. When the distinction
-matters, do not trust the variable — confirm the build behaves differently from the one you
-are comparing it against. That is the only check that cannot quietly pass.
+A path that loads can still be the wrong build, so when the distinction matters, confirm that
+the build behaves differently from the one you are comparing it against; that is the only check
+that cannot quietly pass. The `--library` flag on the `test-*.sh` scripts also checks the file
+exists before running.
 
 **A fixed time budget is not a stall detector.** At the degraded rate a run that is merely slow
 looks identical to one that hung. Classify a run as passed, crashed, stalled or starved from

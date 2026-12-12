@@ -1,0 +1,221 @@
+// RTL-SDR Manager Library for .NET
+// Copyright (C) 2018-2026 Nandor Toth <dev@nandortoth.com>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see http://www.gnu.org/licenses.
+
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using RtlSdrManager.Interop;
+using RtlSdrManager.Tests.Fakes;
+using Xunit;
+
+namespace RtlSdrManager.Tests;
+
+/// <summary>
+/// How the native library is found: the environment variable, the runtime's own search, and
+/// each platform's install locations. Every platform's decisions run here on any platform.
+/// </summary>
+public class LibResolverTests
+{
+    private const string Configured = "/builds/fixed.dylib";
+
+    private static readonly IntPtr ConfiguredHandle = new(0x1001);
+    private static readonly IntPtr DefaultHandle = new(0x2002);
+    private static readonly IntPtr FallbackHandle = new(0x3003);
+
+    private static IntPtr Resolve(FakeNativeLibraryLoader loader, OSPlatform? platform, string library = "librtlsdr") =>
+        LibResolver.Resolve(library, typeof(LibResolver).Assembly, null, platform, loader);
+
+    #region The environment variable
+
+    [Fact]
+    public void ConfiguredPath_ThatLoads_IsUsed_AndNothingElseIsTried()
+    {
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured, DefaultHandle = DefaultHandle };
+        loader.ExistingFiles.Add(Configured);
+        loader.Loadable[Configured] = ConfiguredHandle;
+
+        Assert.Equal(ConfiguredHandle, Resolve(loader, OSPlatform.OSX));
+        Assert.Equal([Configured], loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void ConfiguredPath_ThatDoesNotExist_Fails_InsteadOfFallingBack()
+    {
+        // It used to fall through to the installed library silently, so a run meant for one
+        // build quietly measured another.
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured, DefaultHandle = DefaultHandle };
+
+        var exception = Assert.Throws<DllNotFoundException>(() => Resolve(loader, OSPlatform.OSX));
+
+        TestDevices.AssertMessageContains(exception, "RTLSDR_LIBRARY_PATH is set to '/builds/fixed.dylib'",
+            "there is no file there", "unset the variable");
+        Assert.Empty(loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void ConfiguredPath_ThatDoesNotLoad_Fails_WithTheReason()
+    {
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured, DefaultHandle = DefaultHandle };
+        loader.ExistingFiles.Add(Configured);
+
+        var exception = Assert.Throws<DllNotFoundException>(() => Resolve(loader, OSPlatform.OSX));
+
+        TestDevices.AssertMessageContains(exception, "could not be loaded as librtlsdr",
+            "dlopen failed: not a mach-o file.", "unset the variable");
+        Assert.Same(loader.LoadFailure, exception.InnerException);
+        Assert.Equal([Configured], loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void ConfiguredPath_ThatIsNotAValidImage_Fails_WithTheReason()
+    {
+        var invalid = new BadImageFormatException("wrong architecture");
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured, LoadFailure = invalid };
+        loader.ExistingFiles.Add(Configured);
+
+        var exception = Assert.Throws<DllNotFoundException>(() => Resolve(loader, OSPlatform.Linux));
+
+        TestDevices.AssertMessageContains(exception, "wrong architecture");
+        Assert.Same(invalid, exception.InnerException);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void UnsetEmptyOrBlankVariable_IsIgnored(string? value)
+    {
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = value, DefaultHandle = DefaultHandle };
+
+        Assert.Equal(DefaultHandle, Resolve(loader, OSPlatform.OSX));
+        Assert.Equal(["default"], loader.LoadAttempts);
+    }
+
+    #endregion
+
+    #region Standard resolution and the install locations
+
+    [Fact]
+    public void OtherLibraries_AreLeftToTheRuntime()
+    {
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured };
+
+        Assert.Equal(IntPtr.Zero, Resolve(loader, OSPlatform.OSX, library: "libc"));
+        Assert.Empty(loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void StandardResolution_ComesBeforeTheInstallLocations()
+    {
+        var loader = new FakeNativeLibraryLoader { DefaultHandle = DefaultHandle };
+        loader.ExistingFiles.Add("/opt/homebrew/lib/librtlsdr.dylib");
+        loader.Loadable["/opt/homebrew/lib/librtlsdr.dylib"] = FallbackHandle;
+
+        Assert.Equal(DefaultHandle, Resolve(loader, OSPlatform.OSX));
+        Assert.Equal(["default"], loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void InstallLocations_AreTriedInOrder_AndTheFirstThatLoadsWins()
+    {
+        var loader = new FakeNativeLibraryLoader();
+        loader.ExistingFiles.UnionWith(["/opt/homebrew/lib/librtlsdr.0.dylib", "/usr/local/lib/librtlsdr.dylib"]);
+        loader.Loadable["/usr/local/lib/librtlsdr.dylib"] = FallbackHandle;
+
+        Assert.Equal(FallbackHandle, Resolve(loader, OSPlatform.OSX));
+
+        // Missing files are skipped without an attempt; the existing one that fails to load is
+        // tried and passed over.
+        Assert.Equal(["default", "/opt/homebrew/lib/librtlsdr.0.dylib", "/usr/local/lib/librtlsdr.dylib"],
+            loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void OnWindows_BareNamesAreTried_WithoutCheckingForAFile()
+    {
+        var loader = new FakeNativeLibraryLoader();
+        loader.Loadable["librtlsdr.dll"] = FallbackHandle;
+
+        Assert.Equal(FallbackHandle, Resolve(loader, OSPlatform.Windows));
+        Assert.Equal(["default", "rtlsdr.dll", "librtlsdr.dll"], loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void NothingFound_ReturnsZero_SoTheRuntimeReportsItMissing()
+    {
+        var loader = new FakeNativeLibraryLoader();
+
+        Assert.Equal(IntPtr.Zero, Resolve(loader, OSPlatform.Linux));
+    }
+
+    [Fact]
+    public void UnknownPlatform_TriesOnlyTheStandardResolution()
+    {
+        var loader = new FakeNativeLibraryLoader();
+
+        Assert.Equal(IntPtr.Zero, Resolve(loader, OSPlatform.FreeBSD));
+        Assert.Equal(IntPtr.Zero, Resolve(loader, platform: null));
+        Assert.Equal(["default", "default"], loader.LoadAttempts);
+    }
+
+    #endregion
+
+    #region The install locations per platform
+
+    [Fact]
+    public void MacOsLocations_CoverHomebrewOnBothArchitectures()
+    {
+        LibResolver.FallbackLocations locations = LibResolver.GetFallbackLocations(OSPlatform.OSX);
+
+        Assert.True(locations.MustExist);
+        Assert.Equal(
+        [
+            "/opt/homebrew/lib/librtlsdr.dylib", "/opt/homebrew/lib/librtlsdr.0.dylib",
+            "/usr/local/lib/librtlsdr.dylib", "/usr/local/lib/librtlsdr.0.dylib"
+        ], locations.Paths);
+    }
+
+    [Fact]
+    public void LinuxLocations_CoverTheCommonDistributionLayouts()
+    {
+        LibResolver.FallbackLocations locations = LibResolver.GetFallbackLocations(OSPlatform.Linux);
+
+        Assert.True(locations.MustExist);
+        Assert.Equal(16, locations.Paths.Count);
+        Assert.Equal("/usr/lib/librtlsdr.so", locations.Paths[0]);
+        Assert.Contains("/usr/lib/x86_64-linux-gnu/librtlsdr.so.0", locations.Paths);
+        Assert.Contains("/usr/lib/aarch64-linux-gnu/librtlsdr.so.0", locations.Paths);
+        Assert.Contains("/usr/lib/arm-linux-gnueabihf/librtlsdr.so.0", locations.Paths);
+        Assert.All(locations.Paths, path => Assert.StartsWith("/", path, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WindowsLocations_AreBareNamesThenProgramFiles()
+    {
+        LibResolver.FallbackLocations locations = LibResolver.GetFallbackLocations(OSPlatform.Windows);
+
+        Assert.False(locations.MustExist);
+        Assert.Equal(
+        [
+            "rtlsdr.dll",
+            "librtlsdr.dll",
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "rtl-sdr", "rtlsdr.dll"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "rtl-sdr", "rtlsdr.dll")
+        ], locations.Paths);
+    }
+
+    #endregion
+}

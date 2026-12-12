@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set throws `InvalidOperationException`, like the other properties with nothing set yet. It
   used to report 0 Hz, which was not what the device was using: selecting manual mode does not
   change the device's bandwidth
+- **BREAKING**: when `RTLSDR_LIBRARY_PATH` is set but names a file that does not exist or
+  cannot be loaded, the first call into the device now throws `DllNotFoundException` naming the
+  path and the reason. It used to fall back to the installed library without a word, so a
+  mistyped path quietly ran a different library than the one intended. An empty or blank value
+  still counts as unset. The variable is now described in the README
+- The way the native library is located is now covered by unit tests for every platform, on any
+  platform, including the order of the install locations tried on macOS, Linux and Windows.
+  Those locations and their order are unchanged
 - Every call into the native library now goes through an internal interface, so the unit tests
   can substitute a fake device and cover the device and manager logic without hardware. The
   production implementation forwards each call unchanged, with the same arguments, order and
