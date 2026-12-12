@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so is disposing devices while enumerating it. The manager as a whole can now be used from
   several threads: devices can be opened, looked up, enumerated, closed and disposed
   concurrently, and `CloseAllManagedDevice` also waits for and closes a device another thread
-  is still opening when it is called, except when called from a `SamplesAvailable` handler
+  is still opening when it is called, except when called from a `SamplesAvailable` handler.
+  `CloseManagedDevice` does not wait for such a device, which is not open yet: it throws
+  `ArgumentException` as before, now saying the device is still being opened
 - **BREAKING**: mistakes in using the KerberosSDR features are now reported as usage errors
   instead of device failures, since the device is never asked. Disabling `KerberosSDRMode`
   after enabling it, and setting `FrequencyDitheringMode` or calling `SetGPIO` without
@@ -70,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that finds no running reading is refused, a rejected tune or gain is forgotten, offset
   tuning is refused on R82xx tuners). They cover every device error path, both reading modes,
   overruns, a stop that times out or arrives before the reading runs, and disposal, and the
-  suite grows from 141 to 420 tests; line coverage of the library rises from about 20% to over
+  suite grows from 141 to 422 tests; line coverage of the library rises from about 20% to over
   90%. Contributor tooling only; nothing changes for consumers
 
 ### Fixed
@@ -803,8 +805,9 @@ exception or a call that now throws.
 - **The manager can be used from several threads**: devices can be opened, looked up,
   enumerated, closed and disposed concurrently, and `CloseAllManagedDevice` waits for and
   closes a device still being opened when it is called, except from a `SamplesAvailable`
-  handler, where it does not wait and that device stays open. A single device is still not
-  safe to use from several threads at once.
+  handler, where it does not wait and that device stays open. `CloseManagedDevice` does not
+  wait for a device still being opened, and throws `ArgumentException` saying so. A single
+  device is still not safe to use from several threads at once.
 
 ### Upgrading to 0.8.0 from 0.7.x
 

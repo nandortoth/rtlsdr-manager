@@ -611,12 +611,17 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// </summary>
     /// <param name="friendlyName">Friendly name of the device.</param>
     /// <exception cref="ArgumentNullException">Thrown when friendlyName is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when no device with the given friendly name exists. That includes a device that was already disposed, since disposing it removed it.</exception>
+    /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when no device with the given friendly name exists. That includes a device that was already disposed, since disposing it removed it, and one another thread is still opening.</exception>
     /// <remarks>
     /// When it returns the device is closed, even if another thread was disposing it at the
     /// same time, so it can be opened again straight away; see
     /// <see cref="RtlSdrManagedDevice.Dispose()"/> for the two exceptions, a device that cannot
     /// be stopped and a call from a <see cref="RtlSdrManagedDevice.SamplesAvailable"/> handler.
+    /// <para>
+    /// A device another thread is still opening is not open yet, so it is not waited for: like
+    /// the indexer, this does not see it until <see cref="OpenManagedDevice"/> has returned.
+    /// <see cref="CloseAllManagedDevice"/> does wait for it.
+    /// </para>
     /// </remarks>
     public void CloseManagedDevice(string friendlyName)
     {
@@ -634,12 +639,27 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
         // Take the device out of the list first, under the lock, and dispose it outside: see
         // the lock for why it must not be held while disposing.
         RtlSdrManagedDevice? device;
+        bool beingOpened = false;
         lock (_managedDevicesLock)
         {
             if (_managedDevices.Remove(friendlyName, out device))
             {
                 device.OnDisposed = null;
             }
+            else
+            {
+                beingOpened = _opensInProgress.ContainsKey(friendlyName);
+            }
+        }
+
+        // Named separately, since "does not exist" would be confusing about a device that
+        // another thread is opening at this very moment.
+        if (beingOpened)
+        {
+            throw new ArgumentException(
+                $"The managed device with the friendly name '{friendlyName}' is still being opened " +
+                "by another thread. Close it once OpenManagedDevice has returned.",
+                nameof(friendlyName));
         }
 
         if (device == null)

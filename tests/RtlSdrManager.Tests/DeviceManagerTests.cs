@@ -491,6 +491,55 @@ public class DeviceManagerTests
     }
 
     [Fact]
+    public async Task CloseManagedDevice_ForADeviceStillBeingOpened_SaysSo_AndLeavesTheOpenAlone()
+    {
+        // Not open yet, so not closed and not waited for, but "does not exist" would be
+        // confusing about a device another thread is opening at this very moment.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        using var entered = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        library.DeviceFactory = _ =>
+        {
+            entered.Set();
+            proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            return new FakeRtlSdrDevice();
+        };
+
+        try
+        {
+            Task opening = Task.Run(() => manager.OpenManagedDevice(0, "radio"));
+            Assert.True(entered.Wait(FakeRtlSdrDevice.WaitLimit));
+
+            var exception = Assert.Throws<ArgumentException>(() => manager.CloseManagedDevice("radio"));
+            TestDevices.AssertMessageContains(exception, "'radio' is still being opened by another thread",
+                "once OpenManagedDevice has returned");
+
+            proceed.Set();
+            await opening.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            manager.CloseManagedDevice("radio");
+            Assert.Equal(1, library.OpenedDevices[0].CountOf("Dispose"));
+        }
+        finally
+        {
+            proceed.Set();
+            await CloseAllWithinTheLimitAsync(manager);
+        }
+    }
+
+    [Fact]
+    public void CloseManagedDevice_ForAnOpenThatFailed_SaysItDoesNotExist()
+    {
+        // A failed open must not leave its name looking as if it were still being opened.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        library.DeviceFactory = _ => throw new InvalidOperationException("open failed");
+        Assert.ThrowsAny<Exception>(() => manager.OpenManagedDevice(0, "radio"));
+
+        var exception = Assert.Throws<ArgumentException>(() => manager.CloseManagedDevice("radio"));
+
+        TestDevices.AssertMessageContains(exception, "No managed device with the friendly name 'radio' exists.");
+    }
+
+    [Fact]
     public void CloseAllManagedDevice_ClosesEveryDevice()
     {
         RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
