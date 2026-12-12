@@ -65,12 +65,17 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// that can happen on any thread, so the dictionary must not be touched without it.
     /// Never hold it while disposing a device: stopping a reading waits for the callback
     /// thread, whose handlers may call back into the manager.
+    /// <para>
+    /// A plain object rather than a <see cref="Lock"/>, because
+    /// <see cref="CloseAllManagedDevice"/> waits on it for opens in progress, and
+    /// <see cref="Monitor.Wait(object)"/> needs a monitor.
+    /// </para>
     /// </summary>
-    private readonly Lock _managedDevicesLock = new();
+    private readonly object _managedDevicesLock = new();
 
     /// <summary>
-    /// Friendly names of devices being opened right now, guarded by
-    /// <see cref="_managedDevicesLock"/>.
+    /// Devices being opened right now, by friendly name, each with a token of its own, guarded
+    /// by <see cref="_managedDevicesLock"/>.
     /// </summary>
     /// <remarks>
     /// Opening a device takes long enough to matter, so it happens outside the lock with the
@@ -78,8 +83,13 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// the manager meanwhile, including a <see cref="RtlSdrManagedDevice.SamplesAvailable"/>
     /// handler on another device, which runs on that device's transfer thread and would
     /// stall it.
+    /// <para>
+    /// The token identifies one open, so <see cref="CloseAllManagedDevice"/> can wait for the
+    /// opens that were in progress when it was called without being confused by a name that
+    /// finishes opening and is immediately opened again.
+    /// </para>
     /// </remarks>
-    private readonly HashSet<string> _namesBeingOpened = [];
+    private readonly Dictionary<string, object> _opensInProgress = [];
 
     /// <summary>
     /// The native library that devices are enumerated and opened through.
@@ -517,12 +527,12 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
         }
 
         // Reserve the name under the lock, so it cannot be taken by another open in the
-        // meantime, then open the device outside it: see _namesBeingOpened for why.
+        // meantime, then open the device outside it: see _opensInProgress for why.
         DeviceInfo device;
         lock (_managedDevicesLock)
         {
             // Do we have device with this name?
-            if (_managedDevices.ContainsKey(friendlyName) || _namesBeingOpened.Contains(friendlyName))
+            if (_managedDevices.ContainsKey(friendlyName) || _opensInProgress.ContainsKey(friendlyName))
             {
                 throw new ArgumentException(
                     $"A managed device with the friendly name '{friendlyName}' already exists.",
@@ -537,7 +547,7 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
                     $"Available device indices: {string.Join(", ", Devices.Keys)}.");
             }
 
-            _namesBeingOpened.Add(friendlyName);
+            _opensInProgress.Add(friendlyName, new object());
         }
 
         try
@@ -556,8 +566,9 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             // Add the device to the dictionary, turning the reservation into the entry.
             lock (_managedDevicesLock)
             {
-                _namesBeingOpened.Remove(friendlyName);
+                _opensInProgress.Remove(friendlyName);
                 _managedDevices.Add(friendlyName, managedDevice);
+                Monitor.PulseAll(_managedDevicesLock);
             }
         }
         catch
@@ -565,7 +576,8 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             // The device could not be opened: release the name.
             lock (_managedDevicesLock)
             {
-                _namesBeingOpened.Remove(friendlyName);
+                _opensInProgress.Remove(friendlyName);
+                Monitor.PulseAll(_managedDevicesLock);
             }
 
             throw;
@@ -600,6 +612,10 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// <param name="friendlyName">Friendly name of the device.</param>
     /// <exception cref="ArgumentNullException">Thrown when friendlyName is null.</exception>
     /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when no device with the given friendly name exists. That includes a device that was already disposed, since disposing it removed it.</exception>
+    /// <remarks>
+    /// When it returns the device is closed, even if another thread was disposing it at the
+    /// same time, so it can be opened again straight away.
+    /// </remarks>
     public void CloseManagedDevice(string friendlyName)
     {
         // Validate friendlyName parameter
@@ -639,6 +655,11 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// Close all the managed devices.
     /// Does nothing when there is no managed (opened) device.
     /// </summary>
+    /// <remarks>
+    /// A device another thread is still opening when this is called is waited for and closed
+    /// as well, so every device opened before the call is closed when it returns. One whose
+    /// opening starts after the call is not waited for.
+    /// </remarks>
     public void CloseAllManagedDevice()
     {
         // Empty the list first and dispose outside the lock, as CloseManagedDevice does. Doing
@@ -646,6 +667,16 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
         RtlSdrManagedDevice[] devices;
         lock (_managedDevicesLock)
         {
+            // Opens already in progress finish first, so the devices they open are closed too
+            // rather than left open after this returns. Only those: an open that starts while
+            // this waits is not waited for, so a stream of new opens cannot hold it forever.
+            // Monitor.Wait releases the lock, so the opens can finish meanwhile.
+            HashSet<object> inProgress = [.. _opensInProgress.Values];
+            while (_opensInProgress.Values.Any(inProgress.Contains))
+            {
+                Monitor.Wait(_managedDevicesLock);
+            }
+
             devices = [.. _managedDevices.Values];
             _managedDevices.Clear();
         }

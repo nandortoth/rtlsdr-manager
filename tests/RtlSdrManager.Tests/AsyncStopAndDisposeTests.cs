@@ -17,6 +17,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Tests.Fakes;
@@ -267,6 +268,7 @@ public class AsyncStopAndDisposeTests
 
         Assert.False(fake.IsReading);
         Assert.Equal(1, fake.CloseCount);
+        Assert.False(fake.ClosedWhileReading);
         IReadOnlyList<string> names = fake.CallNames;
         Assert.True(IndexOf(names, CancelAsync) < IndexOf(names, "Dispose"), string.Join(", ", names));
     }
@@ -288,16 +290,16 @@ public class AsyncStopAndDisposeTests
     }
 
     [Fact]
-    public async Task DisposingTwiceAtOnce_DoesTheWorkOnce()
+    public async Task DisposingTwiceAtOnce_TheSecondReturnsOnlyOnceTheDeviceIsClosed()
     {
         // For example a direct Dispose racing the manager closing the same device. The second
-        // used to start while the first was still stopping the reading, and the two could
-        // record a spurious error or throw.
+        // used to return while the first was still stopping the reading, so reopening the
+        // device straight away could find it still in use.
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
             f => f.IgnoreCancel = true);
 
         // Long enough never to expire here: Release() below is what ends the first disposal's
-        // wait, so the test does not depend on how quickly the thread pool runs the second.
+        // wait, so the test does not depend on how quickly the thread pool runs anything.
         device.StopJoinTimeout = TimeSpan.FromSeconds(30);
         try
         {
@@ -306,12 +308,20 @@ public class AsyncStopAndDisposeTests
             Task first = Task.Run(device.Dispose);
             TestDevices.WaitUntil(() => fake.CountOf(CancelAsync) >= 1, "the first disposal to start stopping");
 
-            // Returns at once, while the first is still waiting for the reading to stop.
-            await Task.Run(device.Dispose).WaitAsync(FakeRtlSdrDevice.WaitLimit);
-            Assert.False(first.IsCompleted);
+            Task<int> second = Task.Run(() =>
+            {
+                device.Dispose();
+                return fake.CountOf("Dispose");
+            });
+
+            // Nothing has closed the device yet, so the second must still be waiting.
+            Assert.NotSame(second, await Task.WhenAny(second, Task.Delay(300)));
 
             fake.Release();
+            int closesSeenWhenTheSecondReturned = await second.WaitAsync(FakeRtlSdrDevice.WaitLimit);
             await first.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+
+            Assert.Equal(1, closesSeenWhenTheSecondReturned);
         }
         finally
         {
@@ -320,6 +330,107 @@ public class AsyncStopAndDisposeTests
 
         Assert.Equal(1, fake.CountOf("Dispose"));
         Assert.Null(device.AsyncReadException);
+    }
+
+    [Fact]
+    public void Dispose_FromItsOwnHandler_ReturnsAtOnce_AndTheDeviceIsClosedWhenTheReadingEnds()
+    {
+        // The handler runs on the reading thread, and disposing waits for the reading to end:
+        // it used to wait for itself for the whole stop timeout, then leave the device open.
+        // With a 30 s timeout, a blocking handler would also exceed Deliver's own limit.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        bool returned = false;
+        device.SamplesAvailable += (_, _) =>
+        {
+            device.Dispose();
+            returned = true;
+        };
+        device.StartReadSamplesAsync();
+
+        fake.Deliver(Counter(4));
+
+        Assert.True(returned);
+        fake.WaitForReadingToEnd();
+        TestDevices.WaitUntil(() => fake.CountOf("Dispose") == 1, "the device to be closed");
+        Assert.False(fake.ClosedWhileReading);
+        Assert.Null(device.AsyncReadException);
+        Assert.Throws<ObjectDisposedException>(() => device.StartReadSamplesAsync());
+    }
+
+    [Fact]
+    public void Stop_FromItsOwnHandler_ReturnsAtOnce_AndTheReadingEnds()
+    {
+        // The same as disposing: stopping used to wait for the reading thread from on it, for
+        // the whole timeout, and then throw.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        bool returned = false;
+        EventHandler<SamplesAvailableEventArgs> stopInHandler = (_, _) =>
+        {
+            device.StopReadSamplesAsync();
+            returned = true;
+        };
+        device.SamplesAvailable += stopInHandler;
+        device.StartReadSamplesAsync();
+
+        fake.Deliver(Counter(4));
+
+        Assert.True(returned);
+        fake.WaitForReadingToEnd();
+        TestDevices.WaitUntil(() => IsReleased(device), "the reading to be released");
+        Assert.Null(device.AsyncReadException);
+
+        // The device is usable again: a new reading starts.
+        device.SamplesAvailable -= stopInHandler;
+        device.StartReadSamplesAsync();
+        fake.WaitForReading();
+        Assert.Equal(2, fake.ReadingsStarted);
+    }
+
+    [Fact]
+    public async Task Dispose_FromTheHandler_WhileAnotherThreadDisposes_DoesNotWaitForItself()
+    {
+        // The other thread's disposal waits for the reading thread, which is in the handler. If
+        // the handler's own Dispose then waited for that disposal, each would wait for the
+        // other until the stop timeout, and the device would be left open.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        using var inHandler = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        device.SamplesAvailable += (_, _) =>
+        {
+            inHandler.Set();
+            proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            device.Dispose();
+        };
+        device.StartReadSamplesAsync();
+        Task delivery = Task.Run(() => fake.Deliver(Counter(4)));
+        Assert.True(inHandler.Wait(FakeRtlSdrDevice.WaitLimit));
+
+        Task other = Task.Run(device.Dispose);
+        TestDevices.WaitUntil(() => fake.CountOf(CancelAsync) >= 1, "the other thread to start stopping");
+        proceed.Set();
+
+        await delivery.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+        await other.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+
+        Assert.Equal(1, fake.CountOf("Dispose"));
+        Assert.False(fake.ClosedWhileReading);
+        Assert.Null(device.AsyncReadException);
+    }
+
+    private static bool IsReleased(RtlSdrManagedDevice device)
+    {
+        try
+        {
+            _ = device.AsyncBuffer;
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
     }
 
     #endregion

@@ -40,6 +40,14 @@ public class DeviceManagerTests
         return new RtlSdrDeviceManager(library);
     }
 
+    /// <summary>
+    /// Clean up after a test that may leave an open in progress. Bounded, so that if the
+    /// waiting in CloseAllManagedDevice is broken the test fails on its own assertions instead
+    /// of hanging here; the call is then left to finish, or not, on its own thread.
+    /// </summary>
+    private static async Task CloseAllWithinTheLimitAsync(RtlSdrDeviceManager manager) =>
+        _ = await Task.WhenAny(Task.Run(manager.CloseAllManagedDevice), Task.Delay(FakeRtlSdrDevice.WaitLimit));
+
     #region Enumeration
 
     [Fact]
@@ -234,8 +242,134 @@ public class DeviceManagerTests
         finally
         {
             proceed.Set();
-            manager.CloseAllManagedDevice();
+            await CloseAllWithinTheLimitAsync(manager);
         }
+    }
+
+    [Fact]
+    public async Task CloseAllManagedDevice_WaitsForAnOpenInProgress_AndClosesItToo()
+    {
+        // The open happens outside the manager's lock, so this used to miss a device still
+        // being opened, which then ended up open and listed after it returned.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        using var entered = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        library.DeviceFactory = index =>
+        {
+            if (index == 1)
+            {
+                entered.Set();
+                proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            }
+
+            return new FakeRtlSdrDevice();
+        };
+        manager.OpenManagedDevice(0, "first");
+
+        try
+        {
+            Task opening = Task.Run(() => manager.OpenManagedDevice(1, "second"));
+            Assert.True(entered.Wait(FakeRtlSdrDevice.WaitLimit));
+
+            Task closing = Task.Run(manager.CloseAllManagedDevice);
+
+            // The open has not finished, so closing must still be waiting for it.
+            Assert.NotSame(closing, await Task.WhenAny(closing, Task.Delay(300)));
+
+            proceed.Set();
+            await opening.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            await closing.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+
+            Assert.Equal(0, manager.CountManagedDevices);
+            Assert.All(library.OpenedDevices, fake => Assert.Equal(1, fake.CountOf("Dispose")));
+        }
+        finally
+        {
+            proceed.Set();
+        }
+    }
+
+    [Fact]
+    public async Task CloseAllManagedDevice_DoesNotWaitForAnOpenThatStartedAfterIt()
+    {
+        // Otherwise a steady stream of new opens could keep it waiting forever.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        using var earlierEntered = new ManualResetEventSlim();
+        using var earlierProceed = new ManualResetEventSlim();
+        using var laterEntered = new ManualResetEventSlim();
+        using var laterProceed = new ManualResetEventSlim();
+        library.DeviceFactory = index =>
+        {
+            if (index == 0)
+            {
+                earlierEntered.Set();
+                earlierProceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            }
+            else
+            {
+                // Longer than the test waits for closing, so a closing that waited for this
+                // open could not finish before the test gives up on it.
+                laterEntered.Set();
+                laterProceed.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return new FakeRtlSdrDevice();
+        };
+
+        try
+        {
+            Task earlier = Task.Run(() => manager.OpenManagedDevice(0, "earlier"));
+            Assert.True(earlierEntered.Wait(FakeRtlSdrDevice.WaitLimit));
+
+            // On a thread of its own, so the test can see when it is waiting for the earlier
+            // open: nothing else holds the manager's lock, so a waiting state means it has
+            // taken its list of opens in progress and is waiting for them.
+            var closing = new Thread(manager.CloseAllManagedDevice) { IsBackground = true };
+            closing.Start();
+            TestDevices.WaitUntil(() => closing.ThreadState.HasFlag(ThreadState.WaitSleepJoin),
+                "closing to wait for the earlier open");
+
+            // The later open is under way, its name reserved, before the earlier one finishes.
+            Task later = Task.Run(() => manager.OpenManagedDevice(1, "later"));
+            Assert.True(laterEntered.Wait(FakeRtlSdrDevice.WaitLimit));
+            earlierProceed.Set();
+
+            // Closing finishes although the later open is still in progress.
+            Assert.True(closing.Join(FakeRtlSdrDevice.WaitLimit));
+            await earlier.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            Assert.False(later.IsCompleted);
+
+            laterProceed.Set();
+            await later.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            // It was not part of that close, so it ends up open and listed.
+            Assert.Equal(1, manager.CountManagedDevices);
+            Assert.Equal(1u, manager["later"].DeviceInfo.Index);
+        }
+        finally
+        {
+            earlierProceed.Set();
+            laterProceed.Set();
+            await CloseAllWithinTheLimitAsync(manager);
+        }
+    }
+
+    [Fact]
+    public void CloseAllManagedDevice_FromAHandler_ClosesItsOwnDeviceWhenTheReadingEnds()
+    {
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library, deviceCount: 1);
+        manager.OpenManagedDevice(0, "radio");
+        RtlSdrManagedDevice device = manager["radio"];
+        FakeRtlSdrDevice fake = library.OpenedDevices[0];
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        device.SamplesAvailable += (_, _) => manager.CloseAllManagedDevice();
+        device.StartReadSamplesAsync();
+
+        // Returns within its own limit only if the handler did not wait for its own reading.
+        fake.Deliver(new byte[4]);
+
+        fake.WaitForReadingToEnd();
+        TestDevices.WaitUntil(() => fake.CountOf("Dispose") == 1, "the device to be closed");
+        Assert.Equal(0, manager.CountManagedDevices);
     }
 
     [Fact]

@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AsyncReadException` afterward. Disposing from another thread is safe for the manager, and
   so is disposing devices while enumerating it; `CloseAllManagedDevice` is unaffected. The
   manager as a whole can now be used from several threads: devices can be opened, looked up,
-  enumerated, closed and disposed concurrently
+  enumerated, closed and disposed concurrently, and `CloseAllManagedDevice` also closes a
+  device another thread is still opening when it is called
 - **BREAKING**: mistakes in using the KerberosSDR features are now reported as usage errors
   instead of device failures, since the device is never asked. Disabling `KerberosSDRMode`
   after enabling it, and setting `FrequencyDitheringMode` or calling `SetGPIO` without
@@ -93,7 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   explaining to set a different value first
 - Disposing the same device from two threads at once, for example directly while
   `CloseManagedDevice` closes it, could record a spurious `AsyncReadException` or throw. Only
-  the first disposal now does the work; the other returns immediately
+  the first disposal now does the work, and the other waits until the device is closed, so a
+  device can be opened again as soon as either returns
+- Stopping or disposing a device from its own `SamplesAvailable` handler blocked the thread
+  delivering the samples for the whole stop timeout, five seconds by default, stalling the
+  transfers. Stopping then threw, and disposing left the device open for the rest of the
+  process. Both now return at once, and the reading thread finishes the stop, or closes the
+  device, as soon as the handler returns
 - `FrequencyDitheringMode` always read back as `NotSet`: setting it reached the device but the
   value was never stored. It now reads back what was last set successfully
 - Opening a device whose initial configuration failed left the device open, because nothing
@@ -776,9 +783,16 @@ exception or a call that now throws.
   declared only beyond it. Before, the buffer could never hold its stated maximum.
 - **Stopping a reading immediately after starting it works.** It could previously time out and,
   from `Dispose`, leave the device open and streaming.
+- **Stopping or disposing from a `SamplesAvailable` handler returns at once.** The reading ends,
+  or the device is closed, as soon as the handler returns. It used to block the reading for the
+  whole stop timeout and then fail, leaving a disposed device open. An error captured during
+  the reading is then readable through `AsyncReadException` rather than thrown.
+- **A second `Dispose` waits.** When another thread is already disposing the device, `Dispose`
+  and `CloseManagedDevice` return only once it is closed, so it can be opened again at once.
 - **The manager can be used from several threads**: devices can be opened, looked up,
-  enumerated, closed and disposed concurrently. A single device is still not safe to use from
-  several threads at once.
+  enumerated, closed and disposed concurrently, and `CloseAllManagedDevice` waits for and
+  closes a device still being opened when it is called. A single device is still not safe to
+  use from several threads at once.
 
 ### Upgrading to 0.8.0 from 0.7.x
 

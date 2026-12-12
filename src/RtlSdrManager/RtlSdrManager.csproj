@@ -68,7 +68,8 @@
 
             CHANGED:
             - RtlSdrDeviceManager can be used from several threads: devices can be opened,
-              looked up, enumerated, closed and disposed concurrently.
+              looked up, enumerated, closed and disposed concurrently, and
+              CloseAllManagedDevice also closes a device still being opened.
 
             FIXED:
             - Stopping an asynchronous reading immediately after starting it could time out,
@@ -91,7 +92,10 @@
             - Console output suppression could leak file descriptors, or leave console output
               hidden for the rest of the process.
             - Disposing the same device from two threads at once could record a spurious
-              error or throw.
+              error or throw; the second call now waits until the device is closed.
+            - Stopping or disposing a device from its own SamplesAvailable handler blocked the
+              reading for the whole stop timeout, then failed and left a disposed device open.
+              Both now return at once, and the reading ends as soon as the handler returns.
 
             KNOWN LIMITATION:
             - Ending an asynchronous reading can terminate the process. The native library

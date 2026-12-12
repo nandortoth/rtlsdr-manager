@@ -191,6 +191,9 @@ device.StopReadSamplesAsync();
 manager.CloseManagedDevice("my-rtl-sdr");
 ```
 
+Stopping the reading or disposing the device from inside a `SamplesAvailable` handler is
+allowed: the call returns at once, and the reading ends as soon as the handler returns.
+
 If the reading stops on its own — a full buffer with `DropSamplesOnFullBuffer` disabled, a
 throwing `SamplesAvailable` handler, or a device failure — the error is captured and
 rethrown by `StopReadSamplesAsync()`, and stays observable via `AsyncReadException` until

@@ -178,6 +178,24 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     private int _disposeStarted;
 
     /// <summary>
+    /// The monitor a second <see cref="Dispose()"/> waits on until the first has finished. A
+    /// plain object, because <see cref="Monitor.Wait(object)"/> needs one.
+    /// </summary>
+    private readonly object _disposeSync = new();
+
+    /// <summary>
+    /// True once disposal has finished, guarded by <see cref="_disposeSync"/>.
+    /// </summary>
+    private bool _disposeFinished;
+
+    /// <summary>
+    /// True when <see cref="Dispose()"/> was called on the reading thread itself, from a
+    /// <see cref="SamplesAvailable"/> handler. That thread cannot wait for its own end, so it
+    /// finishes the disposal itself once the native reading has returned.
+    /// </summary>
+    private volatile bool _finishDisposalOnReadingThread;
+
+    /// <summary>
     /// Called once when the device is disposed explicitly, so the manager that opened it can
     /// stop listing it. Null for a device no manager lists.
     /// </summary>
@@ -1659,7 +1677,14 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// </summary>
     /// <remarks>
     /// Stops any asynchronous reading in progress, closes the device, and releases the
-    /// resources held on its behalf. Safe to call more than once.
+    /// resources held on its behalf. Safe to call more than once, and from several threads:
+    /// a call made while another thread is disposing the device waits until it is closed.
+    /// <para>
+    /// Called from a <see cref="SamplesAvailable"/> handler, it returns at once instead: the
+    /// handler runs on the thread delivering the samples, which cannot wait for the reading
+    /// to end. The device is then closed as soon as the handler returns and the reading
+    /// has ended. Using it is refused from the moment of the call.
+    /// </para>
     /// <para>
     /// A device opened through <see cref="RtlSdrDeviceManager"/> is also removed from it, so
     /// its friendly name can be used again.
@@ -1684,10 +1709,29 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// </remarks>
     private void Dispose(bool disposing)
     {
-        // Only the first call does the work; any other returns at once, even while the first
-        // is still in progress.
+        // Only the first call does the work. Another, on a different thread, waits until it has
+        // finished, so that once Dispose returns the device is closed; see
+        // WaitForDisposalToFinish for the bounds on that.
         if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
         {
+            if (disposing)
+            {
+                WaitForDisposalToFinish();
+            }
+
+            return;
+        }
+
+        // From this device's own SamplesAvailable handler: stopping the reading means waiting
+        // for this very thread to end, which used to block it for the whole stop timeout and
+        // then leave the device open for good. Refuse further use now, request the stop, and
+        // let this thread finish the disposal once the native reading has returned (see
+        // FinishOnReadingThread).
+        if (disposing && IsOnReadingThread)
+        {
+            _disposed = true;
+            _finishDisposalOnReadingThread = true;
+            _ = RequestStopReading();
             return;
         }
 
@@ -1710,11 +1754,14 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                 // RecordAsyncError keeps the first error, so a genuine async fault
                 // captured earlier is preserved rather than overwritten by this wrapper.
                 RecordAsyncError(ex);
-
-                // Stop leaves the worker reference set only when the bounded join timed
-                // out (the device is wedged and the callback may still fire).
-                workerStopped = _asyncWorker == null;
             }
+
+            // Decided from the state rather than from whether the stop threw: the worker
+            // reference is cleared only once the reading thread has provably finished. It stays
+            // set when the bounded join timed out (the device is wedged and the callback may
+            // still fire), and when the stop could only be requested because this is the
+            // reading thread itself. Either way the callback may still run.
+            workerStopped = _asyncWorker == null;
 
             // Only dispose the device handle when the worker has provably stopped.
             // On a Join timeout, deliberately leak it: freeing it under a live native
@@ -1737,13 +1784,74 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // Mark as disposed
         _disposed = true;
 
-        // Let the manager that opened this device forget it, so its friendly name is free
-        // again. Taken and cleared first, so it runs once.
-        if (disposing)
+        FinishDisposal(closeDevice: false, notifyManager: disposing);
+    }
+
+    /// <summary>
+    /// The last steps of a disposal: close the device if asked, let the manager forget it,
+    /// and release anyone waiting in <see cref="WaitForDisposalToFinish"/>.
+    /// </summary>
+    /// <param name="closeDevice">True when the device still has to be closed, as it does when
+    /// the reading thread finishes a disposal requested from a handler.</param>
+    /// <param name="notifyManager">False from the finalizer, which runs on its own thread and
+    /// must not call into a manager.</param>
+    private void FinishDisposal(bool closeDevice, bool notifyManager)
+    {
+        try
         {
-            Action? onDisposed = OnDisposed;
-            OnDisposed = null;
-            onDisposed?.Invoke();
+            if (closeDevice)
+            {
+                _device.Dispose();
+            }
+
+            // Let the manager that opened this device forget it, so its friendly name is free
+            // again. Taken and cleared first, so it runs once.
+            if (notifyManager)
+            {
+                Action? onDisposed = OnDisposed;
+                OnDisposed = null;
+                onDisposed?.Invoke();
+            }
+        }
+        finally
+        {
+            lock (_disposeSync)
+            {
+                _disposeFinished = true;
+                Monitor.PulseAll(_disposeSync);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Wait until the disposal another thread started has finished.
+    /// </summary>
+    /// <remarks>
+    /// Not on the reading thread: the disposal in progress may be waiting for that thread to
+    /// end, so waiting there would be waiting for itself. And bounded by
+    /// <see cref="StopJoinTimeout"/>, as a stop is, so a device that cannot be stopped cannot
+    /// hold a caller forever; it is then left as the first disposal left it.
+    /// </remarks>
+    private void WaitForDisposalToFinish()
+    {
+        if (IsOnReadingThread)
+        {
+            return;
+        }
+
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        lock (_disposeSync)
+        {
+            while (!_disposeFinished)
+            {
+                TimeSpan remaining = StopJoinTimeout - waited.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    return;
+                }
+
+                Monitor.Wait(_disposeSync, remaining);
+            }
         }
     }
 

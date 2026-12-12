@@ -119,6 +119,19 @@ public sealed partial class RtlSdrManagedDevice
     private volatile bool _stopRequested;
 
     /// <summary>
+    /// True when <see cref="StopReadSamplesAsync"/> was called on the reading thread itself,
+    /// from a <see cref="SamplesAvailable"/> handler. That thread cannot wait for its own end,
+    /// so it finishes the stop itself once the native reading has returned.
+    /// </summary>
+    private volatile bool _finishStopOnReadingThread;
+
+    /// <summary>
+    /// Serializes <see cref="ReleaseReading"/>: a stop on another thread and the reading
+    /// thread finishing a stop requested from its own handler can both attempt it.
+    /// </summary>
+    private readonly Lock _readingReleaseLock = new();
+
+    /// <summary>
     /// Default amount of requested samples from RTL-SDR device.
     /// </summary>
     private const uint AsyncDefaultReadLength = 16384;
@@ -625,35 +638,122 @@ public sealed partial class RtlSdrManagedDevice
     /// <exception cref="RtlSdrLibraryExecutionException"></exception>
     private void SamplesAsyncReader(object? readLength)
     {
-        // A stop that arrived before this thread got here: do not start a reading at all.
-        // StopReadSamplesAsync repeats its cancel for the case where the stop lands after
-        // this check but before the native reading is running.
-        if (_stopRequested)
+        try
         {
-            return;
+            // A stop that arrived before this thread got here: do not start a reading at all.
+            // StopReadSamplesAsync repeats its cancel for the case where the stop lands after
+            // this check but before the native reading is running.
+            if (_stopRequested)
+            {
+                return;
+            }
+
+            // Read from device. The call blocks until the reading is canceled or fails.
+            // The buffer count is the value captured at StartReadSamplesAsync rather than 0:
+            // zero means "use your own default" to the native layer, which is what made
+            // TransferBufferCount unreachable before it was exposed.
+            int returnCode = _device.ReadAsync(_asyncCallback,
+                (IntPtr)_deviceContext, _activeTransferBufferCount, (uint)readLength!);
+
+            // A nonzero code only means an error when the reading ended on its own
+            // (e.g. device failure). On a requested stop, librtlsdr reports the last
+            // internal transfer code, which is often nonzero (canceling transfers that
+            // already completed yields -5), so it must be ignored. Record real errors,
+            // so they are not lost: StopReadSamplesAsync throws them,
+            // AsyncReadException exposes them.
+            if (returnCode != 0 && !_stopRequested)
+            {
+                RecordAsyncError(new RtlSdrLibraryExecutionException(
+                    "Problem happened during asynchronous data reading from the device. " +
+                    "The reading stopped unexpectedly. " +
+                    $"Error code: {returnCode}, device index: {DeviceInfo.Index}."));
+            }
         }
-
-        // Read from device. The call blocks until the reading is canceled or fails.
-        // The buffer count is the value captured at StartReadSamplesAsync rather than 0:
-        // zero means "use your own default" to the native layer, which is what made
-        // TransferBufferCount unreachable before it was exposed.
-        int returnCode = _device.ReadAsync(_asyncCallback,
-            (IntPtr)_deviceContext, _activeTransferBufferCount, (uint)readLength!);
-
-        // A nonzero code only means an error when the reading ended on its own
-        // (e.g. device failure). On a requested stop, librtlsdr reports the last
-        // internal transfer code, which is often nonzero (canceling transfers that
-        // already completed yields -5), so it must be ignored. Record real errors,
-        // so they are not lost: StopReadSamplesAsync throws them,
-        // AsyncReadException exposes them.
-        if (returnCode != 0 && !_stopRequested)
+        finally
         {
-            RecordAsyncError(new RtlSdrLibraryExecutionException(
-                "Problem happened during asynchronous data reading from the device. " +
-                "The reading stopped unexpectedly. " +
-                $"Error code: {returnCode}, device index: {DeviceInfo.Index}."));
+            FinishOnReadingThread();
         }
     }
+
+    /// <summary>
+    /// Finish a stop or a disposal that a <see cref="SamplesAvailable"/> handler requested on
+    /// this, the reading thread. Runs once the native reading has returned, so no callback can
+    /// run any more and releasing the reading's resources is safe.
+    /// </summary>
+    /// <remarks>
+    /// Nothing may escape: an exception ending this thread would terminate the process. A
+    /// failure is recorded instead, readable through <see cref="AsyncReadException"/>.
+    /// </remarks>
+    private void FinishOnReadingThread()
+    {
+        try
+        {
+            if (_finishDisposalOnReadingThread)
+            {
+                ReleaseReading(Thread.CurrentThread);
+                FinishDisposal(closeDevice: true, notifyManager: true);
+            }
+            else if (_finishStopOnReadingThread)
+            {
+                ReleaseReading(Thread.CurrentThread);
+            }
+        }
+        catch (Exception ex)
+        {
+            RecordAsyncError(ex);
+        }
+    }
+
+    /// <summary>
+    /// Release what a reading holds: the worker reference, the callback's context handle and
+    /// the buffers. Only once the reading thread has finished, or is finishing on itself.
+    /// </summary>
+    /// <param name="worker">The reading thread the release belongs to.</param>
+    /// <remarks>
+    /// Done at most once per reading: whichever of a stop on another thread and the reading
+    /// thread itself comes second finds the worker already released and does nothing. That
+    /// matters for the context handle, which must not be freed twice.
+    /// </remarks>
+    private void ReleaseReading(Thread worker)
+    {
+        lock (_readingReleaseLock)
+        {
+            if (!ReferenceEquals(_asyncWorker, worker))
+            {
+                return;
+            }
+
+            // Release the worker.
+            _asyncWorker = null;
+
+            // Release the device context handle; the callback can no longer fire.
+            if (_deviceContext.IsAllocated)
+            {
+                _deviceContext.Free();
+            }
+
+            // Empty the IQData buffer.
+            _asyncBuffer = null;
+
+            // Drain and clean up the raw async channel.
+            if (_rawAsyncChannel != null)
+            {
+                _rawAsyncChannel.Writer.TryComplete();
+                while (_rawAsyncChannel.Reader.TryRead(out RawSampleBuffer? remaining))
+                {
+                    remaining.Return();
+                }
+
+                _rawAsyncChannel = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when the calling thread is this device's reading thread: a
+    /// <see cref="SamplesAvailable"/> handler, or the callback that raises it.
+    /// </summary>
+    private bool IsOnReadingThread => _asyncWorker is { } worker && ReferenceEquals(Thread.CurrentThread, worker);
 
     /// <summary>
     /// Validate the amount of requested samples for asynchronous reading.
@@ -786,6 +886,7 @@ public sealed partial class RtlSdrManagedDevice
         _activeRawBufferMode = UseRawBufferMode;
         _activeTransferBufferCount = TransferBufferCount;
         _stopRequested = false;
+        _finishStopOnReadingThread = false;
         _asyncReadException = null;
 
         // Initialize the appropriate buffer based on mode.
@@ -852,6 +953,12 @@ public sealed partial class RtlSdrManagedDevice
     /// does so before every canceled transfer has reported. See the remarks on
     /// <see cref="StartReadSamplesAsync"/>: call this once, when the process is finished with
     /// the device, rather than between readings.
+    /// <para>
+    /// Called from a <see cref="SamplesAvailable"/> handler, it requests the stop and returns at
+    /// once: the handler runs on the thread delivering the samples, which cannot wait for the
+    /// reading to end. The reading ends after the handler returns, and an error captured
+    /// during it is then readable through <see cref="AsyncReadException"/> instead of thrown.
+    /// </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">Thrown when the device is disposed. On a live device, stopping when no reading is running is harmless.</exception>
     /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the reading cannot be stopped.</exception>
@@ -864,8 +971,20 @@ public sealed partial class RtlSdrManagedDevice
         ThrowIfDisposed();
 
         // Check if the worker thread is running
-        if (_asyncWorker == null)
+        Thread? worker = _asyncWorker;
+        if (worker == null)
         {
+            return;
+        }
+
+        // Called from a SamplesAvailable handler, on the reading thread itself: waiting for
+        // the reading to end would be waiting for this very thread, which used to block it for
+        // the whole timeout and then fail. Request the stop, and let this thread finish it once
+        // the native reading has returned (see FinishOnReadingThread).
+        if (ReferenceEquals(Thread.CurrentThread, worker))
+        {
+            _finishStopOnReadingThread = true;
+            _ = RequestStopReading();
             return;
         }
 
@@ -873,7 +992,6 @@ public sealed partial class RtlSdrManagedDevice
         // requested cancel can produce) and cancel the reading. Do not throw on failure
         // here: the callback may have canceled the reading already (on a captured error),
         // in which case this request fails although the reading is finished.
-        Thread worker = _asyncWorker;
 
         // The first cancel's code is the one worth reporting: once a reading is canceling,
         // every later cancel answers -2, which would read as "nothing was running".
@@ -901,28 +1019,8 @@ public sealed partial class RtlSdrManagedDevice
             _ = RequestStopReading();
         }
 
-        // Release the worker.
-        _asyncWorker = null;
-
-        // Release the device context handle; the callback can no longer fire.
-        if (_deviceContext.IsAllocated)
-        {
-            _deviceContext.Free();
-        }
-
-        // Empty the IQData buffer.
-        _asyncBuffer = null;
-
-        // Drain and clean up the raw async channel.
-        if (_rawAsyncChannel != null)
-        {
-            _rawAsyncChannel.Writer.TryComplete();
-            while (_rawAsyncChannel.Reader.TryRead(out RawSampleBuffer? remaining))
-            {
-                remaining.Return();
-            }
-            _rawAsyncChannel = null;
-        }
+        // The reading thread has finished: release what the reading held.
+        ReleaseReading(worker);
 
         // If an error was captured during the reading, throw it now. The slot is not
         // cleared: the error stays observable via AsyncReadException until the next

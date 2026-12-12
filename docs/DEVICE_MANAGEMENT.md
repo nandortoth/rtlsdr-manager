@@ -207,7 +207,7 @@ foreach (var (index, info) in manager.Devices)
 - Friendly names make device management more intuitive than using numeric indices.
 - `DeviceInfo` provides the device index, name, manufacturer, product type, and serial number.
 - Each device operates independently with its own buffer.
-- The manager can be used from several threads: devices can be opened, looked up, enumerated, closed and disposed concurrently. A single device is not safe to use from several threads at once.
+- The manager can be used from several threads: devices can be opened, looked up, enumerated, closed and disposed concurrently. `CloseAllManagedDevice` also waits for and closes a device another thread is still opening when it is called. A single device is not safe to use from several threads at once.
 - Closing devices properly releases hardware resources.
 
 ## See Also

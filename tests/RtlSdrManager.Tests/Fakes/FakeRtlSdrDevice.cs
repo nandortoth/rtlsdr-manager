@@ -231,6 +231,12 @@ internal sealed class FakeRtlSdrDevice
     /// <summary>Number of times the device was closed.</summary>
     public int CloseCount { get; private set; }
 
+    /// <summary>
+    /// True if the device was closed while an asynchronous reading was still running, which
+    /// on a real device frees what a pending callback is about to use (Interop Rule 3).
+    /// </summary>
+    public bool ClosedWhileReading { get; private set; }
+
     /// <summary>Number of asynchronous readings that have begun.</summary>
     public int ReadingsStarted { get; private set; }
 
@@ -724,6 +730,7 @@ internal sealed class FakeRtlSdrDevice
 
             _closed = true;
             CloseCount++;
+            ClosedWhileReading |= _readingActive;
         }
     }
 
