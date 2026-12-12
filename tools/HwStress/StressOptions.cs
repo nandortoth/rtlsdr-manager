@@ -73,7 +73,8 @@ internal sealed record StressOptions(
         tells which; tools/test-compare.sh performs it.
 
         Exit codes: 0 every run completed with samples, 1 a run crashed or stalled,
-        2 bad usage, 3 nothing crashed or stalled but a run was starved.
+        2 bad usage, 3 nothing crashed or stalled but a run was starved,
+        5 the native library could not be loaded.
         Set RTLSDR_LIBRARY_PATH to cycle against a specific native build.
         """;
 

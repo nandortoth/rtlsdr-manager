@@ -104,6 +104,7 @@ internal sealed record HealthVerdict(Verdict Verdict, string Detail)
     {
         Verdict.Healthy => "HEALTHY",
         Verdict.NoDevice => "NO DEVICE",
+        Verdict.LibraryUnavailable => "NO LIBRARY",
         _ => "UNHEALTHY"
     };
 

@@ -78,8 +78,9 @@ if [[ -z "$HEALTH_LIBRARY" ]]; then
     exit 2
 fi
 
-# An unresolvable path falls through to the installed library without a word, so a run
-# believed to measure one build would measure another.
+# Checked here as well as by the library itself, which since 0.9.0 refuses a missing path
+# rather than falling back to the installed copy: failing before any device is touched, with
+# the path named, is clearer than a probe reporting it mid-session.
 for library in "${LIBRARIES[@]}" "$HEALTH_LIBRARY"; do
     if [[ ! -f "$library" ]]; then
         echo "No such library: $library" >&2
@@ -104,7 +105,15 @@ echo "Health library: $HEALTH_LIBRARY"
 
 hw_heading "Device health before"
 
-if ! health "before"; then
+status=0
+health "before" || status=$?
+
+if [[ $status -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
+    echo
+    echo "The health library could not be loaded, so no device was reached. The line above"
+    echo "says why; check the path given with --health-library."
+    exit 2
+elif [[ $status -ne 0 ]]; then
     echo
     echo "The device is not delivering, so nothing measured here would mean anything."
     echo "Replug the dongle and run again."
@@ -133,6 +142,15 @@ for ((round = 1; round <= ROUNDS; round++)); do
         # native crash that leaves no crash report is otherwise only a count in the summary.
         grep -E '^ +run [0-9]+:' <<< "$output" || true
         echo "  $summary"
+
+        # A build that will not load measured nothing, and every later round would fail the
+        # same way. Stop, rather than record it next to the builds that actually ran.
+        if [[ $status -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
+            echo
+            echo "  $name could not be loaded; the run line above says why. Nothing was"
+            echo "  measured. Check the path given with --library."
+            exit 2
+        fi
 
         healthy=1
         health "health" 2 || healthy=0

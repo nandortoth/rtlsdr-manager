@@ -52,7 +52,13 @@ internal enum RunStatus
     /// build that cannot restart a reading both end up here; a health check with a library
     /// known to stream decides which, and <c>tools/test-compare.sh</c> performs it.
     /// </remarks>
-    Starved
+    Starved,
+
+    /// <summary>
+    /// The native library could not be loaded, so nothing ran. A setup problem: no cycle
+    /// was attempted, and later runs would fail the same way.
+    /// </summary>
+    LibraryUnavailable
 }
 
 /// <summary>
@@ -79,7 +85,10 @@ internal sealed record RunOutcome(
     /// <returns>The line to print.</returns>
     public string Format(int number)
     {
-        string head = $"    run {number}: {Status.ToString().ToUpperInvariant(),-8} " +
+        string label = Status == RunStatus.LibraryUnavailable
+            ? "NO LIBRARY"
+            : Status.ToString().ToUpperInvariant();
+        string head = $"    run {number}: {label,-8} " +
                       $"{CompletedCycles,5} cycles {Elapsed.TotalSeconds,7:0.0}s";
 
         if (EmptyCycles > 0)
@@ -93,6 +102,7 @@ internal sealed record RunOutcome(
             RunStatus.Crashed => $"{head} rc={ExitCode} (no managed frames; the native layer took the process)",
             RunStatus.Stalled => $"{head} no cycle completed before the stall budget expired",
             RunStatus.Starved => $"{head} readings stopped receiving samples; check health with a library known to stream",
+            RunStatus.LibraryUnavailable => $"{head} the native library could not be loaded: {Reason}",
             _ => head
         };
     }

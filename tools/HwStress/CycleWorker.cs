@@ -101,13 +101,23 @@ internal static class CycleWorker
     /// <param name="cycles">How many times.</param>
     /// <param name="index">Device index to use.</param>
     /// <returns>
-    /// Zero when every cycle completed, or <see cref="StarvedExitCode"/> when readings stopped
-    /// receiving samples.
+    /// Zero when every cycle completed, <see cref="StarvedExitCode"/> when readings stopped
+    /// receiving samples, or <see cref="LibraryAccess.ExitLibraryUnavailable"/> when the native
+    /// library could not be loaded.
     /// </returns>
     public static int Run(CyclePattern pattern, int cycles, uint index)
     {
         RtlSdrDeviceManager.SuppressLibraryConsoleOutput = true;
-        RtlSdrDeviceManager manager = RtlSdrDeviceManager.Instance;
+
+        // Unhandled, this would end the worker with the code a native crash produces, and the
+        // supervisor would count a mistyped library path as the cancel defect.
+        if (!LibraryAccess.TryGetManager(out RtlSdrDeviceManager? manager, out string? failure))
+        {
+            Console.Error.WriteLine($"{FaultMarker}{failure}");
+            Console.Error.Flush();
+
+            return LibraryAccess.ExitLibraryUnavailable;
+        }
 
         try
         {

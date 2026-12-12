@@ -15,6 +15,7 @@
 // along with this program.  If not, see http://www.gnu.org/licenses.
 
 using System;
+using RtlSdrManager.Tools.Common;
 
 namespace RtlSdrManager.Tools.HwStress;
 
@@ -68,8 +69,8 @@ internal static class Program
     /// </summary>
     /// <param name="args">Command line arguments; see <see cref="StressOptions.UsageText"/>.</param>
     /// <returns>
-    /// <see cref="ExitOk"/>, <see cref="ExitFailure"/>, <see cref="ExitUsage"/>, or
-    /// <see cref="ExitInconclusive"/>.
+    /// <see cref="ExitOk"/>, <see cref="ExitFailure"/>, <see cref="ExitUsage"/>,
+    /// <see cref="ExitInconclusive"/>, or <see cref="LibraryAccess.ExitLibraryUnavailable"/>.
     /// </returns>
     public static int Main(string[] args)
     {
@@ -99,7 +100,8 @@ internal static class Program
     /// </summary>
     /// <param name="options">What to run and how.</param>
     /// <returns>
-    /// <see cref="ExitOk"/>, <see cref="ExitFailure"/>, or <see cref="ExitInconclusive"/>.
+    /// <see cref="ExitOk"/>, <see cref="ExitFailure"/>, <see cref="ExitInconclusive"/>, or
+    /// <see cref="LibraryAccess.ExitLibraryUnavailable"/>.
     /// </returns>
     private static int Supervise(StressOptions options)
     {
@@ -109,6 +111,7 @@ internal static class Program
 
         var supervisor = new RunSupervisor(options);
         int ok = 0, crashed = 0, stalled = 0, starved = 0, completedCycles = 0, emptyCycles = 0;
+        bool libraryUnavailable = false;
 
         for (int run = 1; run <= options.Runs; run++)
         {
@@ -130,18 +133,33 @@ internal static class Program
                     starved++;
                     break;
 
+                case RunStatus.LibraryUnavailable:
+                    libraryUnavailable = true;
+                    break;
+
                 default:
                     stalled++;
                     break;
             }
 
             Console.WriteLine(outcome.Format(run));
+
+            // Every later run would fail to load the same library; stop at the first.
+            if (libraryUnavailable)
+            {
+                break;
+            }
         }
 
         // The scripts read this line, including the cycle count; keep its shape.
         Console.WriteLine($"  => ok={ok} crashed={crashed} stalled={stalled} starved={starved} " +
                           $"of {options.Runs} runs, {completedCycles} cycles completed, " +
                           $"{emptyCycles} without samples");
+
+        if (libraryUnavailable)
+        {
+            return LibraryAccess.ExitLibraryUnavailable;
+        }
 
         if (crashed + stalled > 0)
         {

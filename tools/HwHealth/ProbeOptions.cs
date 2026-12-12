@@ -53,7 +53,8 @@ internal sealed record ProbeOptions(
           --quiet       print the verdict alone, for use in a script
           --help        print this text
 
-        Exit codes: 0 healthy, 1 health could not be established, 2 no device attached.
+        Exit codes: 0 healthy, 1 health could not be established, 2 no device attached,
+        5 the native library could not be loaded.
         Set RTLSDR_LIBRARY_PATH to probe against a specific native build.
         """;
 

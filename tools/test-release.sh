@@ -53,13 +53,14 @@ while [[ $# -gt 0 ]]; do
             echo
             echo "Runs everything that must pass before tagging a release:"
             echo "  1. The version agrees everywhere it is written"
-            echo "  2. Debug build, no warnings   (--no-incremental, so warnings are re-reported)"
-            echo "  3. Release build, no warnings"
-            echo "  4. Unit tests"
-            echo "  5. Vendored patches still apply and compile   (needs network)"
-            echo "  6. Hardware harness between health checks     (needs a dongle)"
+            echo "  2. Only the native adapters call the native library"
+            echo "  3. Debug build, no warnings   (--no-incremental, so warnings are re-reported)"
+            echo "  4. Release build, no warnings"
+            echo "  5. Unit tests, with a line coverage report (a report, never a threshold)"
+            echo "  6. Vendored patches still apply and compile   (needs network)"
+            echo "  7. Hardware harness between health checks     (needs a dongle)"
             echo
-            echo "Step 6 runs against a native library the gate builds itself from patches/,"
+            echo "Step 7 runs against a native library the gate builds itself from patches/,"
             echo "so a librtlsdr defect cannot fail a release of this library. That means it"
             echo "verifies this library against a corrected native layer, not against the one"
             echo "users currently have."
@@ -116,6 +117,48 @@ build_clean() {
     RAN+=("$config-build")
 }
 
+# Prints line coverage per library file, least covered first, from a Cobertura report.
+# Informational only: a number to look at, never a reason to fail. Generated interop code is
+# left out, because its coverage says nothing about this library's own logic.
+report_coverage() {
+    local report
+    report="$(find "$WORKDIR/coverage" -name '*.cobertura.xml' | head -1)"
+
+    if [[ -z "$report" ]]; then
+        echo "  NOTE  no coverage report was produced"
+        return
+    fi
+
+    if ! command -v python3 > /dev/null 2>&1; then
+        echo "  NOTE  python3 is not installed, so the coverage report is not summarized"
+        return
+    fi
+
+    python3 -I - "$report" <<'PYTHON' || echo "  NOTE  the coverage report could not be summarized"
+import collections
+import sys
+import xml.etree.ElementTree as ElementTree
+
+files = collections.defaultdict(lambda: [0, 0])
+for package in ElementTree.parse(sys.argv[1]).getroot().iter("package"):
+    if package.get("name") != "RtlSdrManager":
+        continue
+    for cls in package.iter("class"):
+        name = cls.get("filename").replace("\\", "/").split("src/RtlSdrManager/")[-1]
+        if "/obj/" in "/" + name:
+            continue
+        for line in cls.findall("lines/line"):
+            files[name][1] += 1
+            files[name][0] += int(line.get("hits")) > 0
+
+covered = sum(hit for hit, _ in files.values())
+total = sum(count for _, count in files.values())
+print(f"  INFO  line coverage {100 * covered / max(total, 1):.1f}% ({covered} of {total} lines)")
+for name, (hit, count) in sorted(files.items(), key=lambda item: item[1][0] / max(item[1][1], 1)):
+    print(f"        {100 * hit / max(count, 1):5.1f}%  {name}")
+PYTHON
+}
+
 hw_heading "1. Version consistency"
 if "$HW_ROOT/tools/test-version.sh" > "$WORKDIR/version.log" 2>&1; then
     echo "  PASS  the version agrees everywhere"
@@ -125,22 +168,42 @@ else
     fail "the version does not agree everywhere it is written"
 fi
 
-hw_heading "2. Debug build"
+hw_heading "2. Native call boundary"
+# Only the adapters may call into the native library. Everything else goes through the
+# IRtlSdrLibrary and IRtlSdrDevice seam, which is what lets the unit tests' fake device stand
+# in for it; a direct call would bypass the fake, and because librtlsdr is installed on the
+# machines that run this, the tests would still pass here and fail wherever it is not.
+# Naming the callback's delegate type is fine: only calls are matched.
+boundary="$(grep -rnE 'LibRtlSdr\.(rtlsdr_|OpenDevice)' "$HW_ROOT/src" --include='*.cs' \
+    | grep -v '/obj/' \
+    | grep -vE '/Interop/(LibRtlSdr|NativeRtlSdrDevice|NativeRtlSdrLibrary|SafeRtlSdrHandle)\.cs:' \
+    || true)"
+if [[ -z "$boundary" ]]; then
+    echo "  PASS  only the native adapters call the native library"
+    RAN+=(boundary)
+else
+    sed "s|^$HW_ROOT/|        |" <<< "$boundary"
+    fail "native calls outside the adapters; route them through IRtlSdrDevice or IRtlSdrLibrary"
+fi
+
+hw_heading "3. Debug build"
 build_clean Debug
 
-hw_heading "3. Release build"
+hw_heading "4. Release build"
 build_clean Release
 
-hw_heading "4. Unit tests"
-if dotnet test -v q --nologo > "$WORKDIR/tests.log" 2>&1; then
+hw_heading "5. Unit tests"
+if dotnet test -v q --nologo --collect "Code Coverage;Format=cobertura" \
+        --results-directory "$WORKDIR/coverage" > "$WORKDIR/tests.log" 2>&1; then
     echo "  PASS  $(grep -oE 'Passed:[[:space:]]*[0-9]+' "$WORKDIR/tests.log" | head -1) "
     RAN+=(tests)
+    report_coverage
 else
     tail -20 "$WORKDIR/tests.log" | sed 's/^/        /'
     fail "the unit tests did not pass"
 fi
 
-hw_heading "5. Vendored patches"
+hw_heading "6. Vendored patches"
 if [[ $SKIP_PATCHES -eq 1 ]]; then
     echo "  SKIP  --skip-patches was passed"
 else
@@ -153,13 +216,13 @@ else
     fi
 fi
 
-hw_heading "6. Hardware verification"
+hw_heading "7. Hardware verification"
 if [[ $SKIP_HARDWARE -eq 1 ]]; then
     echo "  SKIP  --skip-hardware was passed"
 else
     # The gate provisions its own native layer rather than asking the operator to remember
     # one. Anything else means a librtlsdr defect can fail a release of this library, at
-    # random, and that a mistyped path silently falls back to the system copy.
+    # random.
     if [[ -z "$LIBRARY" ]]; then
         echo "  ....  building a corrected librtlsdr to verify against"
 
@@ -186,7 +249,9 @@ else
         sed 's/^/        /' "$WORKDIR/verify.log" | tail -20
 
         # A signal rather than a check failure means the process was killed, which on a stock
-        # librtlsdr is the known use-after-free rather than anything about this release.
+        # librtlsdr is the known use-after-free rather than anything about this release. A
+        # library that will not load is reported with its own code and message instead, so it
+        # cannot be mistaken for this.
         if grep -qE "harness exited (139|134)" "$WORKDIR/verify.log"; then
             echo
             echo "        The harness was killed by a signal, not failed by a check. That is"

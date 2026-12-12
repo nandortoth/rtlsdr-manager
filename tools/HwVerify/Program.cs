@@ -17,6 +17,7 @@
 using System;
 using System.Collections.Generic;
 using RtlSdrManager.Hardware;
+using RtlSdrManager.Tools.Common;
 using RtlSdrManager.Tools.HwVerify.Checks;
 
 namespace RtlSdrManager.Tools.HwVerify;
@@ -77,7 +78,8 @@ internal static class Program
     /// </summary>
     /// <param name="args">Command line arguments; see <see cref="BiasTeeChecks.BiasTeeOnFlag"/>.</param>
     /// <returns>
-    /// <see cref="ExitSuccess"/>, <see cref="ExitFailure"/>, or <see cref="ExitNoDevice"/>.
+    /// <see cref="ExitSuccess"/>, <see cref="ExitFailure"/>, <see cref="ExitNoDevice"/>, or
+    /// <see cref="LibraryAccess.ExitLibraryUnavailable"/>.
     /// </returns>
     public static int Main(string[] args)
     {
@@ -86,7 +88,14 @@ internal static class Program
         // The device chatter would interleave with the check results and make them hard to
         // read, and it is not what this tool is verifying.
         RtlSdrDeviceManager.SuppressLibraryConsoleOutput = true;
-        RtlSdrDeviceManager manager = RtlSdrDeviceManager.Instance;
+
+        // Reported rather than thrown: unhandled, it exits with the same code as a native
+        // crash, and the release gate reads that code as the use-after-free.
+        if (!LibraryAccess.TryGetManager(out RtlSdrDeviceManager? manager, out string? failure))
+        {
+            Console.WriteLine($"The native library could not be loaded: {failure}");
+            return LibraryAccess.ExitLibraryUnavailable;
+        }
 
         Console.WriteLine("RtlSdrManager hardware verification");
         Console.WriteLine($"Devices found: {manager.CountDevices}");

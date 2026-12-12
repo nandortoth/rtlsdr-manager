@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The way the native library is located is now covered by unit tests for every platform, on any
   platform, including the order of the install locations tried on macOS, Linux and Windows.
   Those locations and their order are unchanged
+- The release gate checks that nothing outside the native adapters calls the native library,
+  and reports line coverage per file after the unit tests, as information rather than a
+  threshold. The hardware tools report a native library that cannot be loaded as `NO LIBRARY`
+  with exit code 5, and the scripts stop on it with advice about the path; before, the tools
+  died with the exit code of a native crash, and the gate and `HwStress` reported a mistyped
+  library path as the use-after-free. Contributor tooling only; nothing changes for consumers
 - Every call into the native library now goes through an internal interface, so the unit tests
   can substitute a fake device and cover the device and manager logic without hardware. The
   production implementation forwards each call unchanged, with the same arguments, order and

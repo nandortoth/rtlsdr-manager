@@ -19,6 +19,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading;
+using RtlSdrManager.Tools.Common;
 
 namespace RtlSdrManager.Tools.HwStress;
 
@@ -138,7 +139,8 @@ internal sealed class RunSupervisor
     /// <remarks>
     /// A clean exit is only <see cref="RunStatus.Ok"/> when every cycle received samples: a
     /// cycle without them exercised nothing, so a run containing one has not shown what an
-    /// OK claims. Any other unexpected exit code is a crash.
+    /// OK claims. A library that could not be loaded is a setup problem, never a crash. Any
+    /// other unexpected exit code is a crash.
     /// </remarks>
     private static RunStatus Classify(int exitCode, int emptyCycles)
     {
@@ -146,6 +148,7 @@ internal sealed class RunSupervisor
         {
             0 when emptyCycles == 0 => RunStatus.Ok,
             0 or CycleWorker.StarvedExitCode => RunStatus.Starved,
+            LibraryAccess.ExitLibraryUnavailable => RunStatus.LibraryUnavailable,
             _ => RunStatus.Crashed
         };
     }

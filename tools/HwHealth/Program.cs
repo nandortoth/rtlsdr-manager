@@ -15,6 +15,7 @@
 // along with this program.  If not, see http://www.gnu.org/licenses.
 
 using System;
+using RtlSdrManager.Tools.Common;
 
 namespace RtlSdrManager.Tools.HwHealth;
 
@@ -69,7 +70,8 @@ internal static class Program
     /// </summary>
     /// <param name="args">Command line arguments; see <see cref="ProbeOptions.UsageText"/>.</param>
     /// <returns>
-    /// <see cref="ExitHealthy"/>, <see cref="ExitUnhealthy"/>, or <see cref="ExitNoDevice"/>.
+    /// <see cref="ExitHealthy"/>, <see cref="ExitUnhealthy"/>, <see cref="ExitNoDevice"/>, or
+    /// <see cref="LibraryAccess.ExitLibraryUnavailable"/>.
     /// </returns>
     public static int Main(string[] args)
     {
@@ -91,7 +93,16 @@ internal static class Program
 
         // The driver's own chatter would bury the single line this tool exists to print.
         RtlSdrDeviceManager.SuppressLibraryConsoleOutput = true;
-        RtlSdrDeviceManager manager = RtlSdrDeviceManager.Instance;
+
+        // A library that will not load says nothing about the device, so it gets its own
+        // verdict: reported as unhealthy, it would send the operator to replug a dongle.
+        if (!LibraryAccess.TryGetManager(out RtlSdrDeviceManager? manager, out string? failure))
+        {
+            return Report(
+                new HealthVerdict(Verdict.LibraryUnavailable,
+                    $"the native library could not be loaded: {failure}"),
+                options.Quiet);
+        }
 
         if (manager.CountDevices == 0)
         {
@@ -166,6 +177,7 @@ internal static class Program
         {
             Verdict.Healthy => ExitHealthy,
             Verdict.NoDevice => ExitNoDevice,
+            Verdict.LibraryUnavailable => LibraryAccess.ExitLibraryUnavailable,
             _ => ExitUnhealthy
         };
     }

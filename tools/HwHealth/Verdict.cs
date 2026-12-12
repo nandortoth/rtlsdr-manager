@@ -39,5 +39,11 @@ internal enum Verdict
     /// <summary>
     /// No device was attached, so nothing could be measured. Inconclusive rather than bad.
     /// </summary>
-    NoDevice
+    NoDevice,
+
+    /// <summary>
+    /// The native library could not be loaded, so no device was reached. A setup problem
+    /// rather than a finding about the device.
+    /// </summary>
+    LibraryUnavailable
 }

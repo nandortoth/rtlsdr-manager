@@ -42,6 +42,10 @@ hw_tool() {
 
 # Report device health, printing the verdict with a label.
 # Returns whatever HwHealth returned, so callers can decide what a failure means.
+# The exit code every hardware tool uses when the native library could not be loaded. It
+# must match LibraryAccess.ExitLibraryUnavailable in tools/HwCommon.
+HW_EXIT_LIBRARY_UNAVAILABLE=5
+
 hw_health() {
     local label="$1"
     local seconds="${2:-3}"
@@ -69,12 +73,24 @@ hw_health() {
 # like software faults. So a run that cannot confirm health does not continue.
 hw_require_healthy() {
     local label="$1"
+    local status=0
 
-    if hw_health "$label"; then
+    hw_health "$label" || status=$?
+
+    if [[ $status -eq 0 ]]; then
         return 0
     fi
 
     echo
+
+    # Exit code 5 is the probe saying the native library would not load. That is about the
+    # path, not the dongle, and advice to replug would send the operator the wrong way.
+    if [[ $status -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
+        echo "The native library could not be loaded, so no device was reached. The line"
+        echo "above says why; check the path given with --library."
+        exit 2
+    fi
+
     echo "The device is not delivering, so nothing measured here would mean anything."
     echo "Replug the dongle and run again."
     exit 1

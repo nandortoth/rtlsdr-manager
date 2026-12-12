@@ -125,8 +125,8 @@ needed in ordinary development, because open-read-close cycles are what wear a d
 measures throughput against the requested sample rate, which is the measurement that separates
 a working device from a degraded one. Run it **before and after** any hardware measurement,
 and treat a run whose health is unknown as a run with no result. It exits `0` healthy, `1`
-unhealthy, `2` no device, so it composes into scripts. `RTLSDR_LIBRARY_PATH` lets it probe a
-specific native build.
+unhealthy, `2` no device, `5` native library not loadable, so it composes into scripts.
+`RTLSDR_LIBRARY_PATH` lets it probe a specific native build.
 
 A check that only opens a device and reads once is **not** sufficient: that is exactly what a
 degraded dongle still passes.
@@ -170,7 +170,10 @@ enough cycles for the control to fail several times before reading anything into
 
 **A bad `RTLSDR_LIBRARY_PATH` fails loudly, since 0.9.0.** If the path does not exist, or is
 not a loadable library, the first native call throws `DllNotFoundException` naming the path and
-the reason, and the tools die with it before touching a device (unhandled, exit 134). Before
+the reason. Every hardware tool reports that as `NO LIBRARY` and exits `5` before touching a
+device, and the scripts stop with exit `2` and point at the path instead of the dongle. The
+code is deliberately not 134: unhandled, the exception would exit with the same code as the
+native use-after-free, and the gate and `HwStress` would report it as that crash. Before
 0.9.0 resolution fell through to the installed copy without a word: a missing file and a text
 file each produced a clean run against the system library, so a run believed to exercise a
 patched build could have exercised the system one. Remember this when reading results from
@@ -209,8 +212,11 @@ tools/test-patches.sh                      # do the vendored patches still apply
 tools/test-version.sh                      # does the version agree everywhere it is written?
 ```
 
-**`test-release.sh` is the gate**: version consistency, warning-free Debug and Release builds,
-the unit tests, the vendored patches, and the harness between health checks. It fails on the
+**`test-release.sh` is the gate**: version consistency, the native call boundary (no
+`LibRtlSdr` call outside the adapters, see *Project Structure*), warning-free Debug and Release
+builds, the unit tests, the vendored patches, and the harness between health checks. The unit
+test step also prints line coverage per library file, least covered first; it is a report to
+read, never a threshold, and needs `python3` only to summarize. It fails on the
 first problem, and a run that skipped a step reports `INCOMPLETE` and exits 3 rather than 0, so
 `test-release.sh && git tag …` cannot tag a build whose hardware was never verified. Run it with
 no arguments.
@@ -323,7 +329,8 @@ that call it. They are pass-throughs on
 purpose: raw return codes in and out, no logic, because logic there is logic the unit tests'
 fake cannot reach. `RtlSdrManagedDevice` and `RtlSdrDeviceManager` must never call `LibRtlSdr`
 directly; `librtlsdr` is installed on the development machine, so a stray real call from a test
-would pass here and fail wherever it is not.
+would pass here and fail wherever it is not. `test-release.sh` enforces this, and fails naming
+the file and line of any call outside the adapters.
 
 ## Native Interop Rules
 
