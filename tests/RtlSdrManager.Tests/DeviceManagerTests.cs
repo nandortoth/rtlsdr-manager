@@ -16,6 +16,7 @@
 
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Tests.Fakes;
 using Xunit;
@@ -274,21 +275,100 @@ public class DeviceManagerTests
     }
 
     [Fact]
-    public void DisposingADeviceDirectly_LeavesItRegistered_CurrentBehavior()
+    public void DisposingADeviceDirectly_RemovesIt_AndFreesItsName()
     {
-        // Known bug, to be fixed in 0.9.0: the manager does not learn that one of its devices
-        // was disposed, so the disposed device stays listed and its name stays taken.
-        RtlSdrDeviceManager manager = CreateManager(out _);
+        // The disposed device used to stay listed, with its name taken by a device that could
+        // no longer be used.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
         manager.OpenManagedDevice(0, "radio");
         RtlSdrManagedDevice device = manager["radio"];
 
         device.Dispose();
 
-        Assert.Equal(1, manager.CountManagedDevices);
-        Assert.Same(device, manager["radio"]);
-        Assert.Throws<ArgumentException>(() => manager.OpenManagedDevice(0, "radio"));
+        Assert.Equal(0, manager.CountManagedDevices);
+        Assert.Empty(manager);
+        Assert.Throws<ArgumentException>(() => manager["radio"]);
+        Assert.Equal(1, library.OpenedDevices[0].CloseCount);
+
+        manager.OpenManagedDevice(0, "radio");
+        Assert.NotSame(device, manager["radio"]);
 
         manager.CloseAllManagedDevice();
+    }
+
+    [Fact]
+    public async Task DisposingADeviceFromAnotherThread_RemovesIt()
+    {
+        RtlSdrDeviceManager manager = CreateManager(out _);
+        manager.OpenManagedDevice(0, "radio");
+        RtlSdrManagedDevice device = manager["radio"];
+
+        await Task.Run(device.Dispose).WaitAsync(FakeRtlSdrDevice.WaitLimit);
+
+        Assert.Equal(0, manager.CountManagedDevices);
+    }
+
+    [Fact]
+    public void DisposingEachDevice_WhileEnumerating_Works()
+    {
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        manager.OpenManagedDevice(0, "first");
+        manager.OpenManagedDevice(1, "second");
+
+        foreach (RtlSdrManagedDevice device in manager)
+        {
+            device.Dispose();
+        }
+
+        Assert.Equal(0, manager.CountManagedDevices);
+        Assert.All(library.OpenedDevices, fake => Assert.Equal(1, fake.CloseCount));
+    }
+
+    [Fact]
+    public void CloseManagedDevice_AfterTheDeviceWasDisposed_Throws()
+    {
+        // Disposing freed the name, so closing it is closing a name that is not in use.
+        RtlSdrDeviceManager manager = CreateManager(out _);
+        manager.OpenManagedDevice(0, "radio");
+        manager["radio"].Dispose();
+
+        var exception = Assert.Throws<ArgumentException>(() => manager.CloseManagedDevice("radio"));
+
+        TestDevices.AssertMessageContains(exception, "No managed device with the friendly name 'radio'");
+    }
+
+    [Fact]
+    public void ALateRemoval_DoesNotRemoveANewDeviceOpenedUnderTheSameName()
+    {
+        // The race this guards against: one thread disposes a device and is about to remove
+        // it, while another closes that name and opens a new device under it. Replayed here
+        // without timing, by running the old device's removal after the name was reused.
+        RtlSdrDeviceManager manager = CreateManager(out _);
+        manager.OpenManagedDevice(0, "radio");
+        Action lateRemoval = manager["radio"].OnDisposed!;
+        manager.CloseManagedDevice("radio");
+        manager.OpenManagedDevice(0, "radio");
+        RtlSdrManagedDevice current = manager["radio"];
+
+        lateRemoval();
+
+        Assert.Same(current, manager["radio"]);
+
+        manager.CloseAllManagedDevice();
+    }
+
+    [Fact]
+    public void CloseAllManagedDevice_SkipsDevicesAlreadyDisposed()
+    {
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        manager.OpenManagedDevice(0, "first");
+        manager.OpenManagedDevice(1, "second");
+        manager["first"].Dispose();
+
+        manager.CloseAllManagedDevice();
+
+        Assert.Equal(0, manager.CountManagedDevices);
+        Assert.All(library.OpenedDevices, fake => Assert.Equal(1, fake.CloseCount));
     }
 
     #endregion

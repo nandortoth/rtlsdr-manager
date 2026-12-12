@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - UNRELEASED
 
 ### Changed
+- **BREAKING**: disposing a device opened through `RtlSdrDeviceManager` now removes it from
+  the manager, and its friendly name can be used again. Before, the disposed device stayed
+  listed: it was still counted, returned by the indexer and enumerated, and opening another
+  device under its name failed. Two consequences: `CloseManagedDevice` for a device you have
+  already disposed now throws `ArgumentException`, as for any name not in use, and a disposed
+  device can no longer be looked up by name, so keep your own reference to it if you need its
+  `AsyncReadException` afterward. Disposing from another thread is safe for the manager, and
+  so is disposing devices while enumerating it; `CloseAllManagedDevice` is unaffected
 - Every call into the native library now goes through an internal interface, so the unit tests
   can substitute a fake device and cover the device and manager logic without hardware. The
   production implementation forwards each call unchanged, with the same arguments, order and

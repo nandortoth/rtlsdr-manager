@@ -132,6 +132,17 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// </remarks>
     private volatile bool _disposed;
 
+    /// <summary>
+    /// Called once when the device is disposed explicitly, so the manager that opened it can
+    /// stop listing it. Null for a device no manager lists.
+    /// </summary>
+    /// <remarks>
+    /// Not called from the finalizer, which runs on its own thread; and a device a manager
+    /// lists is reachable through the manager, so it is never finalized while listed anyway.
+    /// The manager clears it before disposing a device itself.
+    /// </remarks>
+    internal Action? OnDisposed { get; set; }
+
     #endregion
 
     #region Helper Methods
@@ -1378,6 +1389,10 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// <remarks>
     /// Stops any asynchronous reading in progress, closes the device, and releases the
     /// resources held on its behalf. Safe to call more than once.
+    /// <para>
+    /// A device opened through <see cref="RtlSdrDeviceManager"/> is also removed from it, so
+    /// its friendly name can be used again.
+    /// </para>
     /// </remarks>
     public void Dispose()
     {
@@ -1449,6 +1464,15 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
 
         // Mark as disposed
         _disposed = true;
+
+        // Let the manager that opened this device forget it, so its friendly name is free
+        // again. Taken and cleared first, so it runs once.
+        if (disposing)
+        {
+            Action? onDisposed = OnDisposed;
+            OnDisposed = null;
+            onDisposed?.Invoke();
+        }
     }
 
     /// <summary>

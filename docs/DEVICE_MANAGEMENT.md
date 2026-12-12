@@ -124,6 +124,17 @@ manager.CloseAllManagedDevice();
 Console.WriteLine("All devices closed");
 ```
 
+Disposing a device directly closes it too, and since 0.9.0 it also removes it from the
+manager, so its friendly name can be used again. Close a device one way or the other, not
+both: once it has been disposed its name is no longer in use, and `CloseManagedDevice` throws
+for it as for any unknown name.
+
+```csharp
+RtlSdrManagedDevice device = manager["adsb-receiver"];
+device.Dispose();                                   // closed and no longer listed
+manager.OpenManagedDevice(0, "adsb-receiver");      // the name is free again
+```
+
 ### Device Identification by Serial Number
 
 Device indices are positional: they change when devices are plugged in or removed, so an

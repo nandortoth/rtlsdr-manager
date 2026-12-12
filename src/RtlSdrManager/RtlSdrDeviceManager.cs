@@ -28,12 +28,17 @@ namespace RtlSdrManager;
 
 /// <summary>
 /// Class for managing RTL-SDR devices.
-/// The class is not thread-safe: open and close managed devices from a single thread.
+/// Open and close managed devices from a single thread.
 /// </summary>
 /// <remarks>
 /// Enumerates the RTL-SDR devices attached to the system and opens them as managed devices.
 /// A supported native driver must be installed on the system; see the project README for
 /// the per-platform installation instructions.
+/// <para>
+/// A managed device stays listed until it is closed through <see cref="CloseManagedDevice"/>
+/// or <see cref="CloseAllManagedDevice"/>, or disposed directly. Disposing it, from any
+/// thread, removes it from the manager and frees its friendly name for reuse.
+/// </para>
 /// </remarks>
 /// <inheritdoc />
 public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
@@ -50,6 +55,14 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// Dictionary for the managed (opened) RTL-SDR devices.
     /// </summary>
     private readonly Dictionary<string, RtlSdrManagedDevice> _managedDevices;
+
+    /// <summary>
+    /// Guards <see cref="_managedDevices"/>. A device removes itself when it is disposed, and
+    /// that can happen on any thread, so the dictionary must not be touched without it.
+    /// Never hold it while disposing a device: stopping a reading waits for the callback
+    /// thread, whose handlers may call back into the manager.
+    /// </summary>
+    private readonly Lock _managedDevicesLock = new();
 
     /// <summary>
     /// The native library that devices are enumerated and opened through.
@@ -110,7 +123,13 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             }
 
             // Check the dictionary because of the key.
-            if (!_managedDevices.TryGetValue(friendlyName, out RtlSdrManagedDevice? device))
+            RtlSdrManagedDevice? device;
+            lock (_managedDevicesLock)
+            {
+                _managedDevices.TryGetValue(friendlyName, out device);
+            }
+
+            if (device == null)
             {
                 throw new ArgumentException(
                     $"No managed device with the friendly name '{friendlyName}' exists.",
@@ -141,7 +160,16 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// <summary>
     /// Return the amount of the managed devices.
     /// </summary>
-    public int CountManagedDevices => _managedDevices.Count;
+    public int CountManagedDevices
+    {
+        get
+        {
+            lock (_managedDevicesLock)
+            {
+                return _managedDevices.Count;
+            }
+        }
+    }
 
     /// <summary>
     /// Return the amount of the supported RTL-SDR devices on the system.
@@ -454,6 +482,10 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when a device with the given friendly name already exists.</exception>
     /// <exception cref="RtlSdrDeviceException">Thrown when the device index does not exist.</exception>
     /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device cannot be opened, for example when it is already open or the process lacks permission to access it.</exception>
+    /// <remarks>
+    /// The device stays listed under <paramref name="friendlyName"/> until it is closed or
+    /// disposed; disposing it frees the name.
+    /// </remarks>
     public void OpenManagedDevice(uint index, string friendlyName)
     {
         // Validate friendlyName parameter
@@ -467,31 +499,62 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             throw new ArgumentException("Friendly name cannot be empty or whitespace.", nameof(friendlyName));
         }
 
-        // Do we have device with this name?
-        if (_managedDevices.ContainsKey(friendlyName))
+        // Held for the whole open, so the name cannot be taken between the check and the add.
+        // Opening never disposes a device, so this cannot wait on a reading.
+        lock (_managedDevicesLock)
         {
-            throw new ArgumentException(
-                $"A managed device with the friendly name '{friendlyName}' already exists.",
-                nameof(friendlyName));
-        }
+            // Do we have device with this name?
+            if (_managedDevices.ContainsKey(friendlyName))
+            {
+                throw new ArgumentException(
+                    $"A managed device with the friendly name '{friendlyName}' already exists.",
+                    nameof(friendlyName));
+            }
 
-        // Check if the device index exists
-        if (!Devices.TryGetValue(index, out DeviceInfo device))
+            // Check if the device index exists
+            if (!Devices.TryGetValue(index, out DeviceInfo device))
+            {
+                throw new RtlSdrDeviceException(
+                    $"RTL-SDR device with index {index} does not exist. " +
+                    $"Available device indices: {string.Join(", ", Devices.Keys)}.");
+            }
+
+            // Suppress console output during device opening if configured
+            // Uses reference-counted global suppressor to prevent file descriptor corruption
+            using var suppressionScope = new SuppressionScope();
+
+            // Create a new RtlSdrManagedDevice instance.
+            var managedDevice = new RtlSdrManagedDevice(device, _library);
+
+            // Disposing the device directly removes it, so its name does not stay taken by a
+            // device that can no longer be used.
+            managedDevice.OnDisposed = () => Forget(friendlyName, managedDevice);
+
+            // Add the device to the dictionary.
+            _managedDevices.Add(friendlyName, managedDevice);
+        }
+    }
+
+    /// <summary>
+    /// Remove a device that was disposed, if it is still listed under the name.
+    /// </summary>
+    /// <param name="friendlyName">The name the device was opened under.</param>
+    /// <param name="device">The device that was disposed.</param>
+    /// <remarks>
+    /// Checks that the name still refers to this very device. Closing through the manager
+    /// removes the entry before disposing, so by the time this runs the name may already be
+    /// free, or even reused by a newly opened device that must not be removed.
+    /// </remarks>
+    private void Forget(string friendlyName, RtlSdrManagedDevice device)
+    {
+        lock (_managedDevicesLock)
         {
-            throw new RtlSdrDeviceException(
-                $"RTL-SDR device with index {index} does not exist. " +
-                $"Available device indices: {string.Join(", ", Devices.Keys)}.");
+            if (_managedDevices.TryGetValue(friendlyName, out RtlSdrManagedDevice? listed) &&
+                ReferenceEquals(listed, device))
+            {
+                _managedDevices.Remove(friendlyName);
+            }
         }
-
-        // Suppress console output during device opening if configured
-        // Uses reference-counted global suppressor to prevent file descriptor corruption
-        using var suppressionScope = new SuppressionScope();
-
-        // Create a new RtlSdrManagedDevice instance.
-        var managedDevice = new RtlSdrManagedDevice(device, _library);
-
-        // Add the device to the dictionary.
-        _managedDevices.Add(friendlyName, managedDevice);
     }
 
     /// <summary>
@@ -499,7 +562,7 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// </summary>
     /// <param name="friendlyName">Friendly name of the device.</param>
     /// <exception cref="ArgumentNullException">Thrown when friendlyName is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when no device with the given friendly name exists.</exception>
+    /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when no device with the given friendly name exists. That includes a device that was already disposed, since disposing it removed it.</exception>
     public void CloseManagedDevice(string friendlyName)
     {
         // Validate friendlyName parameter
@@ -513,8 +576,18 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             throw new ArgumentException("Friendly name cannot be empty or whitespace.", nameof(friendlyName));
         }
 
-        // Check the dictionary because of the key.
-        if (!_managedDevices.TryGetValue(friendlyName, out RtlSdrManagedDevice? device))
+        // Take the device out of the list first, under the lock, and dispose it outside: see
+        // the lock for why it must not be held while disposing.
+        RtlSdrManagedDevice? device;
+        lock (_managedDevicesLock)
+        {
+            if (_managedDevices.Remove(friendlyName, out device))
+            {
+                device.OnDisposed = null;
+            }
+        }
+
+        if (device == null)
         {
             throw new ArgumentException(
                 $"No managed device with the friendly name '{friendlyName}' exists.",
@@ -523,7 +596,6 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
 
         // Dispose the managed device (which closes it).
         device.Dispose();
-        _managedDevices.Remove(friendlyName);
     }
 
     /// <summary>
@@ -532,11 +604,20 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// </summary>
     public void CloseAllManagedDevice()
     {
-        // Close all the devices.
-        string[] managedDeviceKeys = _managedDevices.Keys.ToArray();
-        foreach (string key in managedDeviceKeys)
+        // Empty the list first and dispose outside the lock, as CloseManagedDevice does. Doing
+        // it by name instead could fail on a device that disposed itself in the meantime.
+        RtlSdrManagedDevice[] devices;
+        lock (_managedDevicesLock)
         {
-            CloseManagedDevice(key);
+            devices = [.. _managedDevices.Values];
+            _managedDevices.Clear();
+        }
+
+        // Close all the devices.
+        foreach (RtlSdrManagedDevice device in devices)
+        {
+            device.OnDisposed = null;
+            device.Dispose();
         }
     }
 
@@ -548,9 +629,24 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// Implement IEnumerator interface.
     /// </summary>
     /// <returns>List of managed devices.</returns>
+    /// <remarks>
+    /// Enumerates the devices listed when enumeration starts, so disposing them while
+    /// enumerating is safe, including from other threads.
+    /// </remarks>
     /// <inheritdoc />
-    public IEnumerator<RtlSdrManagedDevice> GetEnumerator() =>
-        _managedDevices.Values.GetEnumerator();
+    public IEnumerator<RtlSdrManagedDevice> GetEnumerator()
+    {
+        // A snapshot, because the enumeration runs outside the lock: walking the dictionary
+        // itself while a device disposed on another thread removes its entry would be an
+        // unsynchronized read.
+        RtlSdrManagedDevice[] devices;
+        lock (_managedDevicesLock)
+        {
+            devices = [.. _managedDevices.Values];
+        }
+
+        return ((IEnumerable<RtlSdrManagedDevice>)devices).GetEnumerator();
+    }
 
     /// <summary>
     /// Implement IEnumerator interface.
