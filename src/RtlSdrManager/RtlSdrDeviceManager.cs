@@ -41,9 +41,10 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     #region Fields
 
     /// <summary>
-    /// Lazy singleton pattern.
+    /// The singleton, created on first use. A failed creation is not remembered, so a later
+    /// access can succeed once its cause is gone.
     /// </summary>
-    private static readonly Lazy<RtlSdrDeviceManager> Singleton = new(() => new RtlSdrDeviceManager());
+    private static readonly RetryingLazy<RtlSdrDeviceManager> Singleton = new(() => new RtlSdrDeviceManager());
 
     /// <summary>
     /// Dictionary for the managed (opened) RTL-SDR devices.
@@ -126,8 +127,15 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     #region Properties
 
     /// <summary>
-    /// Return the instance (singleton pattern)
+    /// The device manager, created on first access, when it enumerates the attached devices.
     /// </summary>
+    /// <remarks>
+    /// If creating it fails, for example because the native driver is not installed, the
+    /// exception is thrown from this access and the next access tries again. The failure is
+    /// not remembered for the rest of the process.
+    /// </remarks>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when a device's description cannot be read.</exception>
+    /// <exception cref="DllNotFoundException">Thrown when the native driver cannot be found.</exception>
     public static RtlSdrDeviceManager Instance => Singleton.Value;
 
     /// <summary>

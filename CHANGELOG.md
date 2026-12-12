@@ -31,6 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   filled it exactly to `MaxAsyncBufferSize` were treated as an overrun, so the buffer could
   never hold its stated maximum. Exactly `MaxAsyncBufferSize` samples now fit, and an overrun
   is declared only beyond it
+- `RtlSdrDeviceManager.Instance` remembered a failed first access for the rest of the process:
+  if the native driver was missing at that moment, every later access rethrew the same error,
+  even after it had been installed. A failed creation is no longer remembered, and the next
+  access tries again
+- Suppressing console output leaked two file descriptors every time it could not open the null
+  device, which is most likely when descriptors are running out. And if the console streams
+  could not be duplicated, it redirected them anyway with nothing to restore them from, so
+  console output stayed hidden for the rest of the process. Suppression is now skipped in both
+  cases, with nothing left open and nothing left redirected
 
 ## [0.8.2] - 2026-10-10
 
