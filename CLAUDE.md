@@ -343,7 +343,11 @@ violating them:
    `SamplesAvailableCallback` terminates the process. Errors are captured via
    `FailAsyncRead` / `RecordAsyncError` instead.
 2. **`SamplesAvailable` is raised on the native USB callback thread.** Slow handlers stall
-   the transfer pipeline and cause sample drops.
+   the transfer pipeline and cause sample drops. Nothing called on a reading thread, of any
+   device, may wait for a reading to end: `Stop`, `Dispose` and the manager's closes hand the
+   work to the reading's own thread instead (`TryHandToReadingThread`,
+   `IsOnAnyReadingThread`), or it waits for itself or forms a cycle with another device's
+   handler.
 3. **Never free the device handle or the callback `GCHandle` while the worker may still be
    running.** `Dispose` deliberately leaks both if the bounded join in
    `StopReadSamplesAsync` times out — freeing them under a live callback would crash.

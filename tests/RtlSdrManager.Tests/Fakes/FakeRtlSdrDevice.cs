@@ -100,6 +100,8 @@ internal sealed class FakeRtlSdrDevice
     private bool _released;
     private bool _holdReadingStart;
     private bool _readingStartHeld;
+    private bool _holdReadingEnd;
+    private bool _readingEndHeld;
     private int? _endCode;
 
     #region Device state
@@ -203,6 +205,36 @@ internal sealed class FakeRtlSdrDevice
             }
         }
     }
+
+    /// <summary>
+    /// When true, <see cref="ReadAsync"/> waits before returning, once the reading has been
+    /// canceled or has ended, until this is set back to false: the window in which the native
+    /// reading has stopped delivering but has not returned to its thread yet.
+    /// </summary>
+    public bool HoldReadingEnd
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _holdReadingEnd;
+            }
+        }
+        set
+        {
+            lock (_sync)
+            {
+                _holdReadingEnd = value;
+                Monitor.PulseAll(_sync);
+            }
+        }
+    }
+
+    /// <summary>
+    /// When true, <see cref="ReadAsync"/> throws instead of reading, as an unexpected failure
+    /// in the native call would.
+    /// </summary>
+    public bool ReadAsyncThrows { get; set; }
 
     /// <summary>
     /// When true, a sample rate change on an R820T/R828D tuner loses the center frequency
@@ -326,6 +358,12 @@ internal sealed class FakeRtlSdrDevice
     /// </summary>
     /// <exception cref="TimeoutException">Thrown when none arrives in time.</exception>
     public void WaitForHeldReadingStart() => WaitUntil(() => _readingStartHeld, "no reading reached its start");
+
+    /// <summary>
+    /// Wait until a reading is being held at its end by <see cref="HoldReadingEnd"/>.
+    /// </summary>
+    /// <exception cref="TimeoutException">Thrown when none arrives in time.</exception>
+    public void WaitForHeldReadingEnd() => WaitUntil(() => _readingEndHeld, "no reading reached its end");
 
     /// <summary>
     /// Wait until no asynchronous reading is running.
@@ -605,6 +643,11 @@ internal sealed class FakeRtlSdrDevice
             return failure;
         }
 
+        if (ReadAsyncThrows)
+        {
+            throw new InvalidOperationException("The native read failed unexpectedly.");
+        }
+
         lock (_sync)
         {
             // Not yet running: a cancel arriving now finds nothing to cancel.
@@ -665,6 +708,18 @@ internal sealed class FakeRtlSdrDevice
 
                 if (result is int code)
                 {
+                    lock (_sync)
+                    {
+                        _readingEndHeld = _holdReadingEnd;
+                        Monitor.PulseAll(_sync);
+                        while (_holdReadingEnd)
+                        {
+                            Monitor.Wait(_sync);
+                        }
+
+                        _readingEndHeld = false;
+                    }
+
                     return code;
                 }
 

@@ -373,6 +373,52 @@ public class DeviceManagerTests
     }
 
     [Fact]
+    public async Task CloseAllManagedDevice_FromAHandler_DoesNotWaitForAnOpenInProgress()
+    {
+        // Waiting there would stall the handler's device for as long as the open takes.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        using var entered = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        FakeRtlSdrDevice? first = null;
+        library.DeviceFactory = index =>
+        {
+            if (index == 1)
+            {
+                entered.Set();
+                proceed.Wait(TimeSpan.FromSeconds(30));
+                return new FakeRtlSdrDevice();
+            }
+
+            return first = new FakeRtlSdrDevice();
+        };
+        manager.OpenManagedDevice(0, "radio");
+        RtlSdrManagedDevice device = manager["radio"];
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        device.SamplesAvailable += (_, _) => manager.CloseAllManagedDevice();
+        device.StartReadSamplesAsync();
+
+        try
+        {
+            Task opening = Task.Run(() => manager.OpenManagedDevice(1, "second"));
+            Assert.True(entered.Wait(FakeRtlSdrDevice.WaitLimit));
+
+            // Within Deliver's own limit only if closing did not wait for the open.
+            first!.Deliver(new byte[4]);
+            TestDevices.WaitUntil(() => first.CountOf("Dispose") == 1, "the handler's device to be closed");
+
+            // The device still being opened then stays open, as documented.
+            proceed.Set();
+            await opening.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            Assert.Equal(1u, manager["second"].DeviceInfo.Index);
+        }
+        finally
+        {
+            proceed.Set();
+            await CloseAllWithinTheLimitAsync(manager);
+        }
+    }
+
+    [Fact]
     public void OpenManagedDeviceBySerial_OpensTheDeviceWithThatSerial()
     {
         RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);

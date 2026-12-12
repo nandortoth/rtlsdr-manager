@@ -614,7 +614,9 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// <exception cref="ArgumentException">Thrown when friendlyName is empty or whitespace, or when no device with the given friendly name exists. That includes a device that was already disposed, since disposing it removed it.</exception>
     /// <remarks>
     /// When it returns the device is closed, even if another thread was disposing it at the
-    /// same time, so it can be opened again straight away.
+    /// same time, so it can be opened again straight away; see
+    /// <see cref="RtlSdrManagedDevice.Dispose()"/> for the two exceptions, a device that cannot
+    /// be stopped and a call from a <see cref="RtlSdrManagedDevice.SamplesAvailable"/> handler.
     /// </remarks>
     public void CloseManagedDevice(string friendlyName)
     {
@@ -659,6 +661,12 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// A device another thread is still opening when this is called is waited for and closed
     /// as well, so every device opened before the call is closed when it returns. One whose
     /// opening starts after the call is not waited for.
+    /// <para>
+    /// Called from a <see cref="RtlSdrManagedDevice.SamplesAvailable"/> handler it does not wait
+    /// for opens in progress, which would stall the samples being delivered: a device still
+    /// being opened then stays open. A device that is reading is closed once its reading has
+    /// ended, as <see cref="RtlSdrManagedDevice.Dispose()"/> from a handler does.
+    /// </para>
     /// </remarks>
     public void CloseAllManagedDevice()
     {
@@ -671,7 +679,11 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             // rather than left open after this returns. Only those: an open that starts while
             // this waits is not waited for, so a stream of new opens cannot hold it forever.
             // Monitor.Wait releases the lock, so the opens can finish meanwhile.
-            HashSet<object> inProgress = [.. _opensInProgress.Values];
+            // Not from a SamplesAvailable handler: that thread delivers a device's samples, and
+            // waiting there, for as long as an open takes, would stall the transfers.
+            HashSet<object> inProgress = RtlSdrManagedDevice.IsOnAnyReadingThread
+                ? []
+                : [.. _opensInProgress.Values];
             while (_opensInProgress.Values.Any(inProgress.Contains))
             {
                 Monitor.Wait(_managedDevicesLock);

@@ -420,6 +420,253 @@ public class AsyncStopAndDisposeTests
         Assert.Null(device.AsyncReadException);
     }
 
+    [Fact]
+    public async Task Restart_AfterAStopFromTheHandler_WaitsForTheOldReadingToEnd()
+    {
+        // The old reading's thread finishes the stop once its native read returns. A restart
+        // in between used to see the reading as gone while its buffers were still being
+        // released, and could reuse the old raw channel just before it was closed.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.UseRawBufferMode = true;
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        EventHandler<SamplesAvailableEventArgs> stopInHandler = (_, _) => device.StopReadSamplesAsync();
+        device.SamplesAvailable += stopInHandler;
+        device.StartReadSamplesAsync();
+        fake.HoldReadingEnd = true;
+        try
+        {
+            fake.Deliver(Counter(512));
+            fake.WaitForHeldReadingEnd();
+            device.SamplesAvailable -= stopInHandler;
+
+            // Waits for the old reading rather than failing because it has not ended yet.
+            Task restart = Task.Run(() => device.StartReadSamplesAsync());
+            Assert.NotSame(restart, await Task.WhenAny(restart, Task.Delay(300)));
+
+            fake.HoldReadingEnd = false;
+            await restart.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+
+            fake.Deliver(Counter(512));
+            RawSampleBuffer? buffer = device.GetRawSamplesFromAsyncBuffer();
+            Assert.NotNull(buffer);
+            buffer.Return();
+            Assert.Null(device.AsyncReadException);
+            Assert.Equal(2, fake.ReadingsStarted);
+        }
+        finally
+        {
+            fake.HoldReadingEnd = false;
+        }
+    }
+
+    [Fact]
+    public void Restart_RightAfterAStopFromTheHandler_Repeatedly_NeverDisturbsTheNewReading()
+    {
+        // The same window without holding it open: the restart races the old reading's thread
+        // releasing its state, which is where a reused channel used to break the new reading.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.UseRawBufferMode = true;
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        int delivered = 0;
+        device.SamplesAvailable += (_, _) =>
+        {
+            if (++delivered % 2 == 0)
+            {
+                device.StopReadSamplesAsync();
+            }
+        };
+
+        for (int round = 0; round < 300; round++)
+        {
+            device.StartReadSamplesAsync();
+            fake.Deliver(Counter(512));
+
+            RawSampleBuffer? buffer = device.GetRawSamplesFromAsyncBuffer();
+            Assert.True(buffer != null, $"Round {round}: the new reading lost its first buffer.");
+            buffer.Return();
+            Assert.True(device.AsyncReadException == null, $"Round {round}: {device.AsyncReadException}");
+
+            // The handler stops this reading; the next round restarts at once.
+            fake.Deliver(Counter(512));
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_FromHandlersOfTwoDevices_DisposingEachOther_LeavesNeitherOpen()
+    {
+        // Two threads dispose A and B, each waiting for its device's reading, while A's handler
+        // disposes B and B's disposes A. A handler that waited for the other disposal formed a
+        // cycle that only the stop timeouts broke, and a device was left open for good.
+        using RtlSdrManagedDevice a = TestDevices.Create(out FakeRtlSdrDevice fakeA);
+        using RtlSdrManagedDevice b = TestDevices.Create(out FakeRtlSdrDevice fakeB);
+        a.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        b.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        using var aInHandler = new ManualResetEventSlim();
+        using var bInHandler = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        a.SamplesAvailable += (_, _) =>
+        {
+            aInHandler.Set();
+            proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            b.Dispose();
+        };
+        b.SamplesAvailable += (_, _) =>
+        {
+            bInHandler.Set();
+            proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            a.Dispose();
+        };
+        a.StartReadSamplesAsync();
+        b.StartReadSamplesAsync();
+        Task deliveryA = Task.Run(() => fakeA.Deliver(Counter(4)));
+        Task deliveryB = Task.Run(() => fakeB.Deliver(Counter(4)));
+        Assert.True(aInHandler.Wait(FakeRtlSdrDevice.WaitLimit));
+        Assert.True(bInHandler.Wait(FakeRtlSdrDevice.WaitLimit));
+
+        Task disposingA = Task.Run(a.Dispose);
+        Task disposingB = Task.Run(b.Dispose);
+        TestDevices.WaitUntil(() => fakeA.CountOf(CancelAsync) >= 1 && fakeB.CountOf(CancelAsync) >= 1,
+            "both disposals to start stopping");
+        proceed.Set();
+
+        await deliveryA.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+        await deliveryB.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+        await disposingA.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+        await disposingB.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+
+        Assert.Equal(1, fakeA.CountOf("Dispose"));
+        Assert.Equal(1, fakeB.CountOf("Dispose"));
+        Assert.False(fakeA.ClosedWhileReading);
+        Assert.False(fakeB.ClosedWhileReading);
+        Assert.Null(a.AsyncReadException);
+        Assert.Null(b.AsyncReadException);
+    }
+
+    [Fact]
+    public void Stop_FromAnotherDevicesHandler_ReturnsAtOnce()
+    {
+        // The other device cannot stop until later; waiting for it on this device's reading
+        // thread would stall this device's samples for as long as that takes.
+        using RtlSdrManagedDevice a = TestDevices.Create(out FakeRtlSdrDevice fakeA);
+        using RtlSdrManagedDevice b = TestDevices.Create(out FakeRtlSdrDevice fakeB, f => f.IgnoreCancel = true);
+        b.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        b.StartReadSamplesAsync();
+        fakeB.WaitForReading();
+        a.SamplesAvailable += (_, _) => b.StopReadSamplesAsync();
+        a.StartReadSamplesAsync();
+
+        // Within Deliver's own limit only if the stop was handed to B's reading thread.
+        fakeA.Deliver(Counter(4));
+
+        fakeB.Release();
+        fakeB.WaitForReadingToEnd();
+        TestDevices.WaitUntil(() => IsReleased(b), "B's reading to be released");
+        Assert.Null(b.AsyncReadException);
+    }
+
+    [Fact]
+    public void Dispose_FromAnotherDevicesHandler_ReturnsAtOnce_AndClosesItWhenItsReadingEnds()
+    {
+        // The first disposal of B comes from A's handler, while B cannot stop until later.
+        // Waiting for B on A's reading thread would stall A's samples for as long as that takes.
+        using RtlSdrManagedDevice a = TestDevices.Create(out FakeRtlSdrDevice fakeA);
+        using RtlSdrManagedDevice b = TestDevices.Create(out FakeRtlSdrDevice fakeB, f => f.IgnoreCancel = true);
+        b.StopJoinTimeout = TimeSpan.FromSeconds(30);
+        b.StartReadSamplesAsync();
+        fakeB.WaitForReading();
+        a.SamplesAvailable += (_, _) => b.Dispose();
+        a.StartReadSamplesAsync();
+
+        // Within Deliver's own limit only if the disposal was handed to B's reading thread.
+        fakeA.Deliver(Counter(4));
+        Assert.Equal(0, fakeB.CountOf("Dispose"));
+
+        fakeB.Release();
+        TestDevices.WaitUntil(() => fakeB.CountOf("Dispose") == 1, "B to be closed once its reading ends");
+        Assert.False(fakeB.ClosedWhileReading);
+    }
+
+    [Fact]
+    public void Stop_FromAHandler_OfAReadingThatAlreadyEnded_CompletesTheStopItself()
+    {
+        // Handing the stop to a reading thread that has already finished would leave it undone,
+        // and the device unable to start again.
+        using RtlSdrManagedDevice a = TestDevices.Create(out FakeRtlSdrDevice fakeA);
+        using RtlSdrManagedDevice b = TestDevices.Create(out FakeRtlSdrDevice fakeB);
+        b.StartReadSamplesAsync();
+        fakeB.EndReading(-1);
+        TestDevices.WaitUntil(() => b.HasReadingThreadFinished, "B's reading thread to finish");
+        Exception? stopError = null;
+        a.SamplesAvailable += (_, _) =>
+        {
+            try
+            {
+                b.StopReadSamplesAsync();
+            }
+            catch (Exception ex)
+            {
+                stopError = ex;
+            }
+        };
+        a.StartReadSamplesAsync();
+
+        fakeA.Deliver(Counter(4));
+
+        // Completed in the handler, so it reports the error the reading ended with, and B can
+        // start again straight away.
+        Assert.IsType<RtlSdrManagedDeviceException>(stopError);
+        b.StartReadSamplesAsync();
+        fakeB.WaitForReading();
+    }
+
+    [Fact]
+    public async Task SecondDispose_StopsWaiting_WhenTheFirstCannotFinish()
+    {
+        // The first disposal was handed to the reading thread, whose handler then keeps running.
+        // The second waits for at most the stop timeout, and leaves the device as it is.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.StopJoinTimeout = TimeSpan.FromMilliseconds(300);
+        using var disposedInHandler = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        device.SamplesAvailable += (_, _) =>
+        {
+            device.Dispose();
+            disposedInHandler.Set();
+            proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+        };
+        device.StartReadSamplesAsync();
+        Task delivery = Task.Run(() => fake.Deliver(Counter(4)));
+        try
+        {
+            Assert.True(disposedInHandler.Wait(FakeRtlSdrDevice.WaitLimit));
+
+            await Task.Run(device.Dispose).WaitAsync(TimeSpan.FromSeconds(3));
+
+            Assert.Equal(0, fake.CountOf("Dispose"));
+        }
+        finally
+        {
+            proceed.Set();
+        }
+
+        await delivery.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+        TestDevices.WaitUntil(() => fake.CountOf("Dispose") == 1, "the device to be closed");
+    }
+
+    [Fact]
+    public void ReadingThread_RecordsAnUnexpectedException_InsteadOfEndingTheProcess()
+    {
+        // Unhandled on the reading thread, the exception would terminate the process (and the
+        // test run with it).
+        using RtlSdrManagedDevice device = TestDevices.Create(out _, f => f.ReadAsyncThrows = true);
+
+        device.StartReadSamplesAsync();
+
+        TestDevices.WaitUntil(() => device.AsyncReadException != null, "the error to be recorded");
+        Assert.IsType<InvalidOperationException>(device.AsyncReadException);
+        Assert.Throws<RtlSdrManagedDeviceException>(device.StopReadSamplesAsync);
+    }
+
     private static bool IsReleased(RtlSdrManagedDevice device)
     {
         try

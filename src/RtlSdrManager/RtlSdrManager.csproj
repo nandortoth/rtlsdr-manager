@@ -93,9 +93,12 @@
               hidden for the rest of the process.
             - Disposing the same device from two threads at once could record a spurious
               error or throw; the second call now waits until the device is closed.
-            - Stopping or disposing a device from its own SamplesAvailable handler blocked the
+            - Stopping or disposing a device from a SamplesAvailable handler blocked the
               reading for the whole stop timeout, then failed and left a disposed device open.
-              Both now return at once, and the reading ends as soon as the handler returns.
+              Both now return at once, from the device's own handler or another device's, and
+              the device is closed once its reading has ended.
+            - An unexpected exception on the reading thread terminated the process; it is now
+              recorded in AsyncReadException.
 
             KNOWN LIMITATION:
             - Ending an asynchronous reading can terminate the process. The native library

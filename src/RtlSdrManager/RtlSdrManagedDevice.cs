@@ -1678,12 +1678,16 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// <remarks>
     /// Stops any asynchronous reading in progress, closes the device, and releases the
     /// resources held on its behalf. Safe to call more than once, and from several threads:
-    /// a call made while another thread is disposing the device waits until it is closed.
+    /// a call made while another thread is disposing the device waits until it is closed, for
+    /// at most as long as stopping a reading may take. A device whose reading cannot be stopped
+    /// is left open, as it is when that happens to a single call.
     /// <para>
-    /// Called from a <see cref="SamplesAvailable"/> handler, it returns at once instead: the
-    /// handler runs on the thread delivering the samples, which cannot wait for the reading
-    /// to end. The device is then closed as soon as the handler returns and the reading
-    /// has ended. Using it is refused from the moment of the call.
+    /// Called from a <see cref="SamplesAvailable"/> handler, of this device or another, while
+    /// this device is reading, it returns at once: a handler runs on a thread that delivers
+    /// samples, which must not wait for a reading to end. The device is closed as soon as its
+    /// reading has ended, which for its own handler means once the handler returns. Starting
+    /// or stopping a reading and changing the reading settings are refused from the moment of
+    /// the call; members that reach the device itself keep working until it is closed.
     /// </para>
     /// <para>
     /// A device opened through <see cref="RtlSdrDeviceManager"/> is also removed from it, so
@@ -1722,15 +1726,19 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             return;
         }
 
-        // From this device's own SamplesAvailable handler: stopping the reading means waiting
-        // for this very thread to end, which used to block it for the whole stop timeout and
-        // then leave the device open for good. Refuse further use now, request the stop, and
-        // let this thread finish the disposal once the native reading has returned (see
-        // FinishOnReadingThread).
-        if (disposing && IsOnReadingThread)
+        // From a SamplesAvailable handler, of this or another device, while this device is
+        // reading: stopping the reading means waiting for it to end, which a reading thread
+        // must not do. For this device's own handler that used to block it for the whole stop
+        // timeout and then leave the device open for good; for another device's it could form
+        // a cycle with that device's handler. Hand the disposal to this device's reading
+        // thread, which finishes it once the native reading has returned (see
+        // FinishOnReadingThread). Marked disposed only once handed over: if the reading thread
+        // has already finished, the disposal continues below instead, and its stop must not be
+        // refused as a use of a disposed device.
+        if (disposing && IsOnAnyReadingThread && _asyncWorker != null &&
+            TryHandToReadingThread(disposal: true))
         {
             _disposed = true;
-            _finishDisposalOnReadingThread = true;
             _ = RequestStopReading();
             return;
         }
@@ -1827,14 +1835,15 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// Wait until the disposal another thread started has finished.
     /// </summary>
     /// <remarks>
-    /// Not on the reading thread: the disposal in progress may be waiting for that thread to
-    /// end, so waiting there would be waiting for itself. And bounded by
+    /// Not on any reading thread: the disposal in progress may be waiting for that thread to
+    /// end, so waiting there would be waiting for itself, and waiting on another device's
+    /// reading thread can form a cycle with that device's handler. And bounded by
     /// <see cref="StopJoinTimeout"/>, as a stop is, so a device that cannot be stopped cannot
     /// hold a caller forever; it is then left as the first disposal left it.
     /// </remarks>
     private void WaitForDisposalToFinish()
     {
-        if (IsOnReadingThread)
+        if (IsOnAnyReadingThread)
         {
             return;
         }
