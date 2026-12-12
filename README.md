@@ -2,7 +2,7 @@
 
 [![NuGet Version](https://img.shields.io/nuget/v/RtlSdrManager.svg)](https://www.nuget.org/packages/RtlSdrManager/)
 [![NuGet Downloads](https://img.shields.io/nuget/dt/RtlSdrManager.svg)](https://www.nuget.org/packages/RtlSdrManager/)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/nandortoth/rtlsdr-manager/blob/master/LICENSE.md)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512bd4)](https://dotnet.microsoft.com/download)
 
 **A modern .NET library for managing RTL-SDR devices**
@@ -133,7 +133,7 @@ device.CenterFrequency = Frequency.FromMHz(1090);  // Shows librtlsdr messages
 
 Suppression is scoped to individual device operations using reference-counted file descriptor redirection. Stdout and stderr are redirected to `/dev/null` (Unix/macOS) or `NUL` (Windows) only for the duration of each native call, then restored. This prevents interference with console applications and avoids file descriptor corruption when multiple devices operate concurrently.
 
-For detailed documentation, see [Console Output Suppression](docs/CONSOLE_OUTPUT_SUPPRESSION.md).
+For detailed documentation, see [Console Output Suppression](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/CONSOLE_OUTPUT_SUPPRESSION.md).
 
 ### Synchronous Sample Reading
 
@@ -350,7 +350,7 @@ device.CenterFrequency = Frequency.FromMHz(145);
 
 Frequencies above half the crystal are received by aliasing rather than tuned to directly:
 subtract the wanted frequency from the crystal frequency. See
-[Direct Sampling](docs/DIRECT_SAMPLING.md) for the detail.
+[Direct Sampling](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/DIRECT_SAMPLING.md) for the detail.
 
 #### Frequency Correction (PPM)
 
@@ -376,18 +376,18 @@ device.SetGPIO(gpio: 1, GPIOModes.Enabled);
 
 Detailed guides for specific use cases:
 
-- [Basic Setup](docs/BASIC_SETUP.md) — Device initialization and first sample acquisition
-- [Device Management](docs/DEVICE_MANAGEMENT.md) — Managing multiple RTL-SDR devices simultaneously
-- [Manual Gain Control](docs/MANUAL_GAIN_CONTROL.md) — Configuring tuner gain settings
-- [Direct Sampling](docs/DIRECT_SAMPLING.md) — Using direct sampling modes for HF reception
-- [Frequency Correction](docs/FREQUENCY_CORRECTION.md) — PPM calibration and frequency correction
-- [Bias Tee](docs/BIAS_TEE.md) — Powering external LNAs via bias tee
-- [KerberosSDR](docs/KERBEROS_SDR.md) — Coherent SDR array features
-- [Console Output Suppression](docs/CONSOLE_OUTPUT_SUPPRESSION.md) — Controlling native library diagnostic output
+- [Basic Setup](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/BASIC_SETUP.md) — Device initialization and first sample acquisition
+- [Device Management](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/DEVICE_MANAGEMENT.md) — Managing multiple RTL-SDR devices simultaneously
+- [Manual Gain Control](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/MANUAL_GAIN_CONTROL.md) — Configuring tuner gain settings
+- [Direct Sampling](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/DIRECT_SAMPLING.md) — Using direct sampling modes for HF reception
+- [Frequency Correction](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/FREQUENCY_CORRECTION.md) — PPM calibration and frequency correction
+- [Bias Tee](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/BIAS_TEE.md) — Powering external LNAs via bias tee
+- [KerberosSDR](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/KERBEROS_SDR.md) — Coherent SDR array features
+- [Console Output Suppression](https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/CONSOLE_OUTPUT_SUPPRESSION.md) — Controlling native library diagnostic output
 
 ### Sample Applications
 
-The [`samples/`](samples/) directory contains complete working examples:
+The [`samples/`](https://github.com/nandortoth/rtlsdr-manager/tree/master/samples) directory contains complete working examples:
 
 - **Demo1** — Event-based async sample reading, handing work off the callback thread
 - **Demo2** — Manual polling from the async buffer, with transfer buffer count and drop count
@@ -434,7 +434,7 @@ intact, is checked by `tools/HwVerify`, which opens the first device, prints
 `tools/test-verify.sh` runs the harness between two device health checks, which is the
 recommended form: a dongle that has been heavily cycled stops sustaining a stream while still
 opening, and that looks exactly like a code regression. See the
-[Contributing Guide](CONTRIBUTING.md#hardware-verification) for what the harness changes on
+[Contributing Guide](https://github.com/nandortoth/rtlsdr-manager/blob/master/CONTRIBUTING.md#hardware-verification) for what the harness changes on
 the device and how to add checks.
 
 ### Build Output
@@ -546,18 +546,18 @@ fix is proposed upstream as
 
 ## Contributing
 
-Contributions are welcome. Please read the [Contributing Guide](CONTRIBUTING.md) for development setup, coding standards, and the pull request process. This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+Contributions are welcome. Please read the [Contributing Guide](https://github.com/nandortoth/rtlsdr-manager/blob/master/CONTRIBUTING.md) for development setup, coding standards, and the pull request process. This project follows the [Contributor Covenant Code of Conduct](https://github.com/nandortoth/rtlsdr-manager/blob/master/CODE_OF_CONDUCT.md).
 
 ## License
 
-RTL-SDR Manager Library for .NET is free software, released under the [GNU General Public License v3.0 or later](LICENSE.md).
+RTL-SDR Manager Library for .NET is free software, released under the [GNU General Public License v3.0 or later](https://github.com/nandortoth/rtlsdr-manager/blob/master/LICENSE.md).
 
 ## Links
 
 - **NuGet Package:** https://www.nuget.org/packages/RtlSdrManager/
 - **GitHub Repository:** https://github.com/nandortoth/rtlsdr-manager
 - **Issue Tracker:** https://github.com/nandortoth/rtlsdr-manager/issues
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
+- **Changelog:** [CHANGELOG.md](https://github.com/nandortoth/rtlsdr-manager/blob/master/CHANGELOG.md)
 - **librtlsdr:** https://github.com/steve-m/librtlsdr
 
 ## Acknowledgments

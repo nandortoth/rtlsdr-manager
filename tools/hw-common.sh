@@ -92,6 +92,14 @@ hw_require_healthy() {
         exit 2
     fi
 
+    # Exit code 2 is the probe finding nothing attached: plugging one in is the remedy, and
+    # "not delivering" would describe a device that is not there.
+    if [[ $status -eq 2 ]]; then
+        echo "No device is attached, so nothing can be measured. Plug the dongle in and run"
+        echo "again."
+        exit 1
+    fi
+
     echo "The device is not delivering, so nothing measured here would mean anything."
     echo "Replug the dongle and run again."
     exit 1

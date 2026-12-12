@@ -418,6 +418,14 @@ detail:
 codes, and upstream quirks: that is precisely where the reasoning belongs, and it is not
 shipped to consumers. Keep the detail; just move it inward.
 
+### Links in `README.md` are absolute
+
+`README.md` is packed into the NuGet package and shown on nuget.org, which does not resolve
+relative links: they were all broken there until 0.9.0. Link to repository files with absolute
+URLs on `master` (`https://github.com/nandortoth/rtlsdr-manager/blob/master/docs/BASIC_SETUP.md`,
+or `tree/master/...` for a directory). In-page `#` anchors are the exception. The `docs/`
+guides are not packed, so their own links can stay relative.
+
 ### Do not cite external source, or name symbols that do not exist here
 
 The previous rule says internal comments *should* explain upstream behavior. This one bounds

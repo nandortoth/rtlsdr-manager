@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The way the native library is located is now covered by unit tests for every platform, on any
   platform, including the order of the install locations tried on macOS, Linux and Windows.
   Those locations and their order are unchanged
+- The README's links to the guides and other repository files are absolute, so they work on
+  the NuGet package page, where relative links were broken. The Upgrade Notes gain the missing
+  entry for upgrading to 0.8.0 from 0.7.x
+- When no device is attached, the hardware scripts say so and ask for one to be plugged in,
+  instead of reporting that the device is not delivering. Contributor tooling only
 - The release gate checks that nothing outside the native adapters calls the native library,
   and reports line coverage per file after the unit tests, as information rather than a
   threshold. The hardware tools report a native library that cannot be loaded, or a file that
@@ -758,6 +763,60 @@ exception or a call that now throws.
 - **The manager can be used from several threads**: devices can be opened, looked up,
   enumerated, closed and disposed concurrently. A single device is still not safe to use from
   several threads at once.
+
+### Upgrading to 0.8.0 from 0.7.x
+
+**Breaking changes:**
+
+1. **Using a disposed device throws `ObjectDisposedException`.** Before, it failed in ways that
+   ranged from silent to fatal: `StartReadSamplesAsync()` on a disposed device terminated the
+   process. Configuring one, resetting its dropped-sample counter or stopping its reading
+   succeeded silently and now throw too. A disposed device can still be inspected:
+   `DeviceInfo`, `ToString()`, `AsyncReadException`, `DroppedSamplesCount` and the
+   configuration getters keep working.
+
+2. **Reading `TunerGain`, `CenterFrequency` or `SampleRate` before one has been set throws
+   `InvalidOperationException`** (previously `RtlSdrLibraryExecutionException` with "Error code:
+   0"). While direct sampling is active, 0 Hz is a real center frequency and is returned.
+
+   ```csharp
+   // Old (0.7.x): catch (RtlSdrLibraryExecutionException) around the first read
+   // New (0.8.0): set the value before reading it, or catch the state error
+   device.SampleRate = Frequency.FromMHz(2.048);
+   Frequency rate = device.SampleRate;
+   ```
+
+3. **`SetBiasTeeGPIO()` rejects a pin outside 0 to 7 with `ArgumentOutOfRangeException`**
+   (previously `RtlSdrLibraryExecutionException`).
+
+4. **`RtlSdrDeviceManager.Devices` is an `IReadOnlyDictionary<uint, DeviceInfo>`.** Code that
+   assigned it to a `Dictionary<uint, DeviceInfo>` must change the declared type; reading,
+   indexing and enumeration are unchanged.
+
+   ```csharp
+   // Old (0.7.x)
+   Dictionary<uint, DeviceInfo> devices = manager.Devices;
+   // New (0.8.0)
+   IReadOnlyDictionary<uint, DeviceInfo> devices = manager.Devices;
+   ```
+
+5. **`StartReadSamplesAsync()` caps a single read at 8388608 samples (16 MiB)**, and the memory
+   across all transfer buffers at 256 MiB. Larger requests used to be accepted and then fail
+   during allocation; they are now rejected with a message naming both values.
+
+**Behavior changes to be aware of:**
+
+- **Direct sampling works**: `CenterFrequency` accepts the ADC's range, 0 to 14.4 MHz on the
+  usual crystal, while it is active. Enabling it resets the center frequency to 0 Hz when the
+  current one is beyond the ADC's reach, so set the frequency after switching, not before.
+- **`SetMinimumTunerGain()` selects 0.0 dB on the R820T/R828D** instead of 0.9 dB, since 0.0 dB
+  is now accepted as the tuner's lowest gain step.
+- **The E4000's 1100 to 1250 MHz gap is no longer rejected up front.** The tuner is asked, and a
+  frequency a given device cannot reach fails with a message explaining the gap.
+- **`SetBiasTeeGPIO()` works on every tuner**, not just the R820T.
+- **Asynchronous reading:** 0.8.0 suggested closing and reopening the device between readings.
+  That advice was wrong and was corrected in 0.8.1: start one reading per process and retune
+  while it runs. See the README's Known Limitations.
 
 ### Upgrading to 0.7.0 from 0.6.x
 

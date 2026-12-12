@@ -117,6 +117,10 @@ if [[ $status -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
     echo "The health library could not be loaded, so no device was reached. The line above"
     echo "says why; check the path given with --health-library."
     exit 2
+elif [[ $status -eq 2 ]]; then
+    echo
+    echo "No device is attached, so nothing can be measured. Plug the dongle in and run again."
+    exit 1
 elif [[ $status -ne 0 ]]; then
     echo
     echo "The device is not delivering, so nothing measured here would mean anything."
