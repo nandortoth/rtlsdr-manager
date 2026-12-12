@@ -6,26 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0] - UNRELEASED
 
-### Upgrading from 0.8.x
-Most code needs no change. Four changes alter behavior without a compile error, so check for
-these patterns:
-- **Disposing a device and then closing it by name.** Disposing now removes the device from
-  `RtlSdrDeviceManager`, so a following `CloseManagedDevice` for it throws `ArgumentException`.
-  Close a device one way or the other, not both. If you look a disposed device up by name
-  afterward, for example to read `AsyncReadException`, keep your own reference to it instead
-- **Catching `RtlSdrLibraryExecutionException` around the KerberosSDR members.** Usage mistakes
-  with `KerberosSDRMode`, `FrequencyDitheringMode` and `SetGPIO` now throw
-  `InvalidOperationException` or `ArgumentOutOfRangeException`. A device that rejects a request
-  still throws `RtlSdrLibraryExecutionException`
-- **Reading `TunerBandwidth` right after switching to manual mode.** It now throws
-  `InvalidOperationException` until a bandwidth has been set, instead of reporting 0 Hz
-- **Setting `RTLSDR_LIBRARY_PATH`.** A path that does not exist, does not load, or is not
-  librtlsdr now makes the first use of `RtlSdrDeviceManager.Instance` throw
-  `DllNotFoundException`, instead of quietly using the installed library. Correct it or unset it
-
-One fix can surface in code that relied on the old behavior: reading `TunerGain` after a
-rejected write now throws `InvalidOperationException` instead of returning 0.0 dB.
-
 ### Changed
 - **BREAKING**: disposing a device opened through `RtlSdrDeviceManager` now removes it from
   the manager, and its friendly name can be used again. Before, the disposed device stayed
@@ -690,6 +670,73 @@ rejected write now throws `InvalidOperationException` instead of returning 0.0 d
 ---
 
 ## Upgrade Notes
+
+### Upgrading to 0.9.0 from 0.8.x
+
+None of these changes is caught by the compiler: each shows up only at runtime, as a different
+exception or a call that now throws.
+
+**Breaking changes:**
+
+1. **Disposing a device removes it from `RtlSdrDeviceManager`.** Its friendly name is free
+   again, so closing it through the manager afterward throws `ArgumentException`, as for any
+   name not in use. Close a device one way or the other, not both:
+
+   ```csharp
+   // Old (0.8.x): both were allowed, and the disposed device stayed listed
+   device.Dispose();
+   manager.CloseManagedDevice("radio");   // 0.9.0: throws ArgumentException
+
+   // New (0.9.0): one or the other
+   manager.CloseManagedDevice("radio");
+   ```
+
+   A disposed device can no longer be looked up by name either. If you need it afterward, for
+   example to read its `AsyncReadException`, keep your own reference to it.
+
+2. **Usage mistakes with the KerberosSDR members are usage errors** (previously
+   `RtlSdrLibraryExecutionException`). Disabling `KerberosSDRMode` after enabling it, and
+   setting `FrequencyDitheringMode` or calling `SetGPIO` without KerberosSDR mode or on a tuner
+   other than the R820T, throw `InvalidOperationException`. Setting `FrequencyDitheringMode` to
+   anything but `Disabled` or `Enabled`, and `SetGPIO` with a pin outside 0 to 7, throw
+   `ArgumentOutOfRangeException`. Update any `catch` clauses accordingly:
+
+   ```csharp
+   try
+   {
+       device.SetGPIO(1, GPIOModes.Enabled);
+   }
+   catch (InvalidOperationException)
+   {
+       // KerberosSDR mode is off, or the tuner is not an R820T
+   }
+   catch (RtlSdrLibraryExecutionException)
+   {
+       // the device rejected the request, as before
+   }
+   ```
+
+3. **Reading `TunerBandwidth` right after switching to manual mode throws
+   `InvalidOperationException`** until a bandwidth has been set (previously it returned 0 Hz,
+   which was not what the device was using).
+
+4. **A bad `RTLSDR_LIBRARY_PATH` is reported instead of ignored.** If it names a file that does
+   not exist, does not load, or is not librtlsdr, the first use of
+   `RtlSdrDeviceManager.Instance` throws `DllNotFoundException`. Previously the installed library
+   was used without a word. Correct the path or unset the variable.
+
+**Behavior changes to be aware of:**
+
+- **Reading `TunerGain` after a rejected write throws `InvalidOperationException`**, as it does
+  before the first gain is set. It used to return 0.0 dB, because the device discards its gain
+  when it rejects a new one.
+- **Exactly `MaxAsyncBufferSize` samples now fit** in the asynchronous buffer; an overrun is
+  declared only beyond it. Before, the buffer could never hold its stated maximum.
+- **Stopping a reading immediately after starting it works.** It could previously time out and,
+  from `Dispose`, leave the device open and streaming.
+- **The manager can be used from several threads**: devices can be opened, looked up,
+  enumerated, closed and disposed concurrently. A single device is still not safe to use from
+  several threads at once.
 
 ### Upgrading to 0.7.0 from 0.6.x
 

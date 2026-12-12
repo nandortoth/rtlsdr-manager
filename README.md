@@ -44,6 +44,10 @@ Install-Package RtlSdrManager
 <PackageReference Include="RtlSdrManager" Version="0.8.2" />
 ```
 
+**Upgrading from 0.8.x?** Four breaking changes are not caught by the compiler. Read
+[Upgrading to 0.9.0 from 0.8.x](https://github.com/nandortoth/rtlsdr-manager/blob/master/CHANGELOG.md#upgrading-to-090-from-08x)
+before updating.
+
 ### Prerequisites
 
 The `librtlsdr` native library must be installed on the system. Any 2.x release works,
