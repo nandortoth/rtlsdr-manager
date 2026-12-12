@@ -118,28 +118,32 @@ public class KerberosTests
         Assert.Contains(expectedCall, fake.Calls);
     }
 
-    [Fact]
-    public void Dithering_StillReadsNotSet_AfterBeingSet_CurrentBehavior()
+    [Theory]
+    [InlineData(FrequencyDitheringModes.Disabled)]
+    [InlineData(FrequencyDitheringModes.Enabled)]
+    public void Dithering_ReadsBackWhatWasSet(FrequencyDitheringModes mode)
     {
-        // Known bug, to be fixed in 0.9.0: the setter writes the device but never stores the
-        // value, so the getter keeps reporting NotSet.
+        // The setter used to write the device without storing the value, so the getter kept
+        // reporting NotSet.
         using RtlSdrManagedDevice device = CreateKerberos(out _);
 
-        device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled;
+        device.FrequencyDitheringMode = mode;
 
-        Assert.Equal(FrequencyDitheringModes.NotSet, device.FrequencyDitheringMode);
+        Assert.Equal(mode, device.FrequencyDitheringMode);
     }
 
     [Fact]
-    public void Dithering_RejectedByTheDevice_Throws()
+    public void Dithering_RejectedByTheDevice_Throws_AndKeepsTheOldValue()
     {
         using RtlSdrManagedDevice device = CreateKerberos(out FakeRtlSdrDevice fake);
+        device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled;
         fake.Fail(SetDithering, -1);
 
         var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
             () => device.FrequencyDitheringMode = FrequencyDitheringModes.Enabled);
 
         TestDevices.AssertMessageContains(exception, "frequency dithering", "Error code: -1, device index: 0.");
+        Assert.Equal(FrequencyDitheringModes.Disabled, device.FrequencyDitheringMode);
     }
 
     #endregion

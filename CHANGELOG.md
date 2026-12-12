@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are recorded as they are, named as current behavior, so that each fix shows as one test
   changing. Contributor tooling only; nothing changes for consumers
 
+### Fixed
+- `FrequencyDitheringMode` always read back as `NotSet`: setting it reached the device but the
+  value was never stored. It now reads back what was last set successfully
+- Opening a device whose initial configuration failed left the device open, because nothing
+  else held it, until garbage collection got to it; retrying straight away could find it busy.
+  It is now closed before the error is reported. The error also named device index 0 whichever
+  device had failed, and now names the right one
+- An asynchronous reading reported its buffer full one step early: samples that would have
+  filled it exactly to `MaxAsyncBufferSize` were treated as an overrun, so the buffer could
+  never hold its stated maximum. Exactly `MaxAsyncBufferSize` samples now fit, and an overrun
+  is declared only beyond it
+
 ## [0.8.2] - 2026-10-10
 
 ### Security

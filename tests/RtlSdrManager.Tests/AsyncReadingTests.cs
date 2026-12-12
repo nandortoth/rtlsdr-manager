@@ -203,10 +203,10 @@ public class AsyncReadingTests
         device.MaxAsyncBufferSize = 4;
         device.StartReadSamplesAsync();
 
-        fake.Deliver(Counter(4));
-        fake.Deliver(Counter(4, start: 4));
+        fake.Deliver(Counter(4));               // 2 samples
+        fake.Deliver(Counter(6, start: 4));     // 3 more would make 5, beyond the maximum of 4
 
-        Assert.Equal(2u, device.DroppedSamplesCount);
+        Assert.Equal(3u, device.DroppedSamplesCount);
         Assert.Equal(2, device.AsyncBuffer.Count);
         var error = Assert.IsType<RtlSdrManagedDeviceException>(device.AsyncReadException);
         TestDevices.AssertMessageContains(error, "async buffer of the managed device is full", "Device index: 0.");
@@ -218,17 +218,24 @@ public class AsyncReadingTests
     }
 
     [Fact]
-    public void Overrun_IsDeclared_WhenTheBufferWouldBeExactlyFull()
+    public void Overrun_IsDeclared_OnlyBeyondTheMaximum()
     {
+        // An overrun used to be declared when the buffer would become exactly full, so the
+        // maximum could never actually be held.
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
         device.MaxAsyncBufferSize = 4;
         device.DropSamplesOnFullBuffer = true;
         device.StartReadSamplesAsync();
 
-        fake.Deliver(Counter(6));   // 3 samples: below the maximum
-        fake.Deliver(Counter(2));   // 1 more would make exactly 4
+        fake.Deliver(Counter(6));   // 3 samples
+        fake.Deliver(Counter(2));   // 1 more makes exactly the maximum, which fits
 
-        Assert.Equal(3, device.AsyncBuffer.Count);
+        Assert.Equal(4, device.AsyncBuffer.Count);
+        Assert.Equal(0u, device.DroppedSamplesCount);
+
+        fake.Deliver(Counter(2));   // 1 more is beyond it
+
+        Assert.Equal(4, device.AsyncBuffer.Count);
         Assert.Equal(1u, device.DroppedSamplesCount);
     }
 
@@ -240,9 +247,9 @@ public class AsyncReadingTests
         device.DropSamplesOnFullBuffer = true;
         device.StartReadSamplesAsync();
 
-        fake.Deliver(Counter(4), Counter(4));
+        fake.Deliver(Counter(4), Counter(6));
 
-        Assert.Equal(2u, device.DroppedSamplesCount);
+        Assert.Equal(3u, device.DroppedSamplesCount);
         Assert.Null(device.AsyncReadException);
         Assert.Equal(0, fake.CountOf(CancelAsync));
 
@@ -258,7 +265,8 @@ public class AsyncReadingTests
         device.MaxAsyncBufferSize = 4;
         device.DropSamplesOnFullBuffer = true;
         device.StartReadSamplesAsync();
-        fake.Deliver(Counter(4), Counter(4));
+        fake.Deliver(Counter(4), Counter(6));
+        Assert.NotEqual(0u, device.DroppedSamplesCount);
 
         device.ResetDroppedSamplesCounter();
 
@@ -273,9 +281,9 @@ public class AsyncReadingTests
         device.StartReadSamplesAsync();
 
         // Handed over together, so the third is already in flight when the second fails.
-        fake.Deliver(Counter(4), Counter(4), Counter(4));
+        fake.Deliver(Counter(4), Counter(6), Counter(4));
 
-        Assert.Equal(2u, device.DroppedSamplesCount);
+        Assert.Equal(3u, device.DroppedSamplesCount);
         Assert.Equal(2, device.AsyncBuffer.Count);
         Assert.Throws<RtlSdrManagedDeviceException>(device.StopReadSamplesAsync);
     }

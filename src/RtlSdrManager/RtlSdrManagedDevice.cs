@@ -72,9 +72,10 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     private TestModes _deviceTestMode;
 
     /// <summary>
-    /// Frequency dithering of the RTL-SDR device.
+    /// Frequency dithering of the RTL-SDR device, as last written. The device has no way to
+    /// read it back, so this is the only record of it.
     /// </summary>
-    private readonly FrequencyDitheringModes _frequencyDitheringMode;
+    private FrequencyDitheringModes _frequencyDitheringMode;
 
     /// <summary>
     /// Tuner bandwidth selection mode of the RTL-SDR device.
@@ -180,37 +181,45 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // using scoped suppression with reference counting (v0.5.2+).
         // This constructor is called within that suppression scope.
 
-        // Store the index number of the device.
-        uint deviceIndex = deviceInfo.Index;
+        // Stored first: the setup below reports failures by device index, and read before this
+        // assignment the index would be 0 whichever device failed.
+        DeviceInfo = deviceInfo;
 
         // Open the device.
         // Open will throw an exception if the device cannot be opened.
-        _device = library.Open(deviceIndex);
+        _device = library.Open(deviceInfo.Index);
 
-        // Set the test mode to disable.
-        // Private variable is used for initialization, because this function is
-        // supported only by KerberosSDR devices.
+        // Dithering cannot be read back from the device, and is supported only by the
+        // KerberosSDR fork, so nothing is written here: NotSet records that it is unknown.
         _frequencyDitheringMode = FrequencyDitheringModes.NotSet;
 
         // Enablement of KerberosSDR functionalities.
         // The initialization is necessary, to be sure that it will happen once.
         KerberosSDRMode = KerberosSDRModes.Disabled;
 
-        // Set the tuner gain mode to automatic.
-        // The initialization is necessary, to be sure that it will happen once.
-        TunerGainMode = TunerGainModes.AGC;
+        // Bring the device to a known configuration. If any step fails, close the device
+        // before letting the exception go: nothing else holds a reference to it, so it would
+        // otherwise stay open until garbage collection, and an immediate retry would find it
+        // busy.
+        try
+        {
+            // Set the tuner gain mode to automatic.
+            TunerGainMode = TunerGainModes.AGC;
 
-        // Set the AGC mode to disable.
-        // The initialization is necessary, to be sure that it will happen once.
-        AGCMode = AGCModes.Disabled;
+            // Set the AGC mode to disable.
+            AGCMode = AGCModes.Disabled;
 
-        // Set the test mode to disable.
-        // The initialization is necessary, to be sure that it will happen once.
-        TestMode = TestModes.Disabled;
+            // Set the test mode to disable.
+            TestMode = TestModes.Disabled;
 
-        // Set the bandwidth selection mode to automatic.
-        // The initialization is necessary, to be sure that it will happen once.
-        TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Automatic;
+            // Set the bandwidth selection mode to automatic.
+            TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Automatic;
+        }
+        catch
+        {
+            _device.Dispose();
+            throw;
+        }
 
         // Set the default value of maximum async I/Q buffer.
         // The initialization is necessary, to be sure that it will happen once.
@@ -219,9 +228,6 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // Set the default value of behavior when the buffer is full.
         // The initialization is necessary, to be sure that it will happen once.
         DropSamplesOnFullBuffer = false;
-
-        // Run GetDeviceInfo to put fundamental data of device to the cache.
-        DeviceInfo = deviceInfo;
     }
 
     #endregion
@@ -1144,6 +1150,10 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                         $"Error code: {returnValue}, device index: {DeviceInfo.Index}.");
                 }
             });
+
+            // The device cannot report it, so store the value. Only reached when the write
+            // succeeded.
+            _frequencyDitheringMode = value;
         }
     }
 

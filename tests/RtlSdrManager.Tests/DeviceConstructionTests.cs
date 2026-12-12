@@ -83,20 +83,38 @@ public class DeviceConstructionTests
         Assert.Same(failure, exception);
     }
 
-    [Fact]
-    public void SetupFailureAfterOpening_LeavesTheDeviceOpen_CurrentBehavior()
+    [Theory]
+    [InlineData(nameof(FakeRtlSdrDevice.SetTunerGainMode))]
+    [InlineData(nameof(FakeRtlSdrDevice.SetAgcMode))]
+    [InlineData(nameof(FakeRtlSdrDevice.SetTestMode))]
+    [InlineData(nameof(FakeRtlSdrDevice.SetTunerBandwidth))]
+    public void SetupFailureAfterOpening_ClosesTheDevice_AndRethrows(string failingStep)
     {
-        // Known bug, to be fixed in 0.9.0: the device is opened, a setup write fails, and the
-        // constructor throws without closing it. It stays open until garbage collection, so an
-        // immediate retry can find it busy.
+        // Nothing else holds the device at this point, so a device left open here would stay
+        // open until garbage collection, and an immediate retry would find it busy.
         var fake = new FakeRtlSdrDevice();
-        fake.Fail(nameof(FakeRtlSdrDevice.SetAgcMode), -1);
+        fake.Fail(failingStep, -1);
         var library = new FakeRtlSdrLibrary { DeviceFactory = _ => fake };
 
         var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
             () => new RtlSdrManagedDevice(TestDevices.Info, library));
 
-        TestDevices.AssertMessageContains(exception, "AGC mode", "Error code: -1, device index: 0.");
-        Assert.Equal(0, fake.CloseCount);
+        TestDevices.AssertMessageContains(exception, "Error code: -1, device index: 0.");
+        Assert.Equal(1, fake.CloseCount);
+    }
+
+    [Fact]
+    public void SetupFailure_NamesTheDeviceThatFailed()
+    {
+        // The device index used to be stored after the setup, so a failure there reported 0
+        // whichever device it was.
+        var fake = new FakeRtlSdrDevice();
+        fake.Fail(nameof(FakeRtlSdrDevice.SetAgcMode), -1);
+        var library = new FakeRtlSdrLibrary { DeviceFactory = _ => fake };
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => new RtlSdrManagedDevice(TestDevices.Info with { Index = 3 }, library));
+
+        TestDevices.AssertMessageContains(exception, "device index: 3.");
     }
 }

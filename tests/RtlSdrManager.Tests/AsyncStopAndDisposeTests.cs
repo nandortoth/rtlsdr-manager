@@ -242,7 +242,7 @@ public class AsyncStopAndDisposeTests
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
         device.MaxAsyncBufferSize = 4;
         device.StartReadSamplesAsync();
-        fake.Deliver(Counter(4), Counter(4));
+        fake.Deliver(Counter(4), Counter(6));
         Exception? original = device.AsyncReadException;
         Assert.NotNull(original);
 

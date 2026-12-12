@@ -526,9 +526,10 @@ public sealed partial class RtlSdrManagedDevice
             // The buffer is guaranteed to be non-null when the callback is active.
             ConcurrentQueue<IQData> buffer = _asyncBuffer!;
 
-            // Check the async buffer usage: if the buffer is full, drop the samples.
-            // If dropping was not asked, record the error as well, which stops the reading.
-            if (buffer.Count + length >= MaxAsyncBufferSize)
+            // Check the async buffer usage: if these samples would take it beyond its maximum,
+            // drop them. If dropping was not asked, record the error as well, which stops the
+            // reading. Exactly MaxAsyncBufferSize samples fit.
+            if (buffer.Count + length > MaxAsyncBufferSize)
             {
                 Interlocked.Add(ref _droppedSamplesCount, (uint)length);
 
