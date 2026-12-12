@@ -157,6 +157,15 @@ public sealed partial class RtlSdrManagedDevice
     internal const long MaximumTotalTransferBytes = 256L * 1024 * 1024;
 
     /// <summary>
+    /// How long <see cref="StopReadSamplesAsync"/> waits for the worker thread to finish.
+    /// </summary>
+    /// <remarks>
+    /// Internal and settable only so the unit tests can exercise the timeout path without
+    /// waiting the full five seconds; nothing in the library changes it.
+    /// </remarks>
+    internal TimeSpan StopJoinTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// Event to notify subscribers, if the new samples are available.
     /// </summary>
     /// <remarks>
@@ -583,7 +592,7 @@ public sealed partial class RtlSdrManagedDevice
     private int RequestStopReading()
     {
         _stopRequested = true;
-        return LibRtlSdr.rtlsdr_cancel_async(_deviceHandle!);
+        return _device.CancelAsync();
     }
 
     /// <summary>
@@ -606,7 +615,7 @@ public sealed partial class RtlSdrManagedDevice
         // The buffer count is the value captured at StartReadSamplesAsync rather than 0:
         // zero means "use your own default" to the native layer, which is what made
         // TransferBufferCount unreachable before it was exposed.
-        int returnCode = LibRtlSdr.rtlsdr_read_async(_deviceHandle!, _asyncCallback,
+        int returnCode = _device.ReadAsync(_asyncCallback,
             (IntPtr)_deviceContext, _activeTransferBufferCount, (uint)readLength!);
 
         // A nonzero code only means an error when the reading ended on its own
@@ -851,7 +860,7 @@ public sealed partial class RtlSdrManagedDevice
         // still-running native callback. That covers the worker, the buffers, the device
         // context, and the stop request, which the worker still reads when the native read
         // eventually returns.
-        if (!_asyncWorker.Join(TimeSpan.FromSeconds(5)))
+        if (!_asyncWorker.Join(StopJoinTimeout))
         {
             throw new RtlSdrLibraryExecutionException(
                 "Problem happened during stopping asynchronous data reading. " +

@@ -47,9 +47,14 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     #region Fields
 
     /// <summary>
-    /// Device Handle, used by RTL-SDR wrapper library.
+    /// The opened device. Every native call for this device goes through it, and disposing it
+    /// closes the device.
     /// </summary>
-    private readonly SafeRtlSdrHandle? _deviceHandle;
+    /// <remarks>
+    /// In production this is a <see cref="NativeRtlSdrDevice"/>, which holds the device's
+    /// <see cref="SafeRtlSdrHandle"/>; the unit tests substitute a fake.
+    /// </remarks>
+    private readonly IRtlSdrDevice _device;
 
     /// <summary>
     /// Gain mode of the tuner.
@@ -168,7 +173,8 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// Create an instance of managed RTL-SDR device.
     /// </summary>
     /// <param name="deviceInfo">Fundamental information of the device.</param>
-    internal RtlSdrManagedDevice(DeviceInfo deviceInfo)
+    /// <param name="library">The native library to open the device through.</param>
+    internal RtlSdrManagedDevice(DeviceInfo deviceInfo, IRtlSdrLibrary library)
     {
         // Console output suppression is handled by RtlSdrDeviceManager.OpenManagedDevice()
         // using scoped suppression with reference counting (v0.5.2+).
@@ -177,9 +183,9 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // Store the index number of the device.
         uint deviceIndex = deviceInfo.Index;
 
-        // Open the device and get a safe handle.
-        // OpenDevice will throw an exception if the device cannot be opened.
-        _deviceHandle = LibRtlSdr.OpenDevice(deviceIndex);
+        // Open the device.
+        // Open will throw an exception if the device cannot be opened.
+        _device = library.Open(deviceIndex);
 
         // Set the test mode to disable.
         // Private variable is used for initialization, because this function is
@@ -285,7 +291,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             }
 
             // Get the value from the device.
-            TunerTypes tunerType = LibRtlSdr.rtlsdr_get_tuner_type(_deviceHandle!);
+            TunerTypes tunerType = _device.GetTunerType();
 
             // If we got RtlSdrTunerType.Unknown, there is an error.
             if (tunerType == TunerTypes.Unknown)
@@ -362,7 +368,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         get
         {
             // Get the value from the device.
-            uint returnValue = LibRtlSdr.rtlsdr_get_center_freq(_deviceHandle!);
+            uint returnValue = _device.GetCenterFreq();
 
             // 0 Hz is a real frequency while direct sampling is active, and it is where the
             // device sits until something else is chosen. With the tuner in circuit no tuner
@@ -420,7 +426,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device with console suppression.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_center_freq(_deviceHandle!, value.Hz);
+                int returnValue = _device.SetCenterFreq(value.Hz);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -443,8 +449,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         get
         {
             // Get the value from the device.
-            int returnValue = LibRtlSdr.rtlsdr_get_xtal_freq(_deviceHandle!,
-                out uint rtl2832Frequency, out uint tunerFrequency);
+            int returnValue = _device.GetXtalFreq(out uint rtl2832Frequency, out uint tunerFrequency);
 
             // If we didn't get 0, there is an error.
             if (returnValue != 0)
@@ -470,8 +475,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_xtal_freq(_deviceHandle!,
-                    value.Rtl2832Frequency.Hz, value.TunerFrequency.Hz);
+                int returnValue = _device.SetXtalFreq(value.Rtl2832Frequency.Hz, value.TunerFrequency.Hz);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -503,7 +507,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         get
         {
             // Get the value from the device.
-            uint returnValue = LibRtlSdr.rtlsdr_get_sample_rate(_deviceHandle!);
+            uint returnValue = _device.GetSampleRate();
 
             // The device holds no rate until one is written, and reports it as zero. No rate
             // in the supported ranges is zero, so this is unambiguous: it means nothing has
@@ -532,7 +536,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device with console suppression.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_sample_rate(_deviceHandle!, value.Hz);
+                int returnValue = _device.SetSampleRate(value.Hz);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -557,7 +561,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_tuner_gain_mode(_deviceHandle!, (int)value);
+                int returnValue = _device.SetTunerGainMode((int)value);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -590,7 +594,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                     // Set the new value on the device.
                     ExecuteWithSuppression(() =>
                     {
-                        int returnValue = LibRtlSdr.rtlsdr_set_tuner_bandwidth(_deviceHandle!, 0);
+                        int returnValue = _device.SetTunerBandwidth(0);
 
                         // If we did not get 0, there is an error.
                         if (returnValue != 0)
@@ -650,7 +654,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the tuner bandwidth for the device
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_tuner_bandwidth(_deviceHandle!, value.Hz);
+                int returnValue = _device.SetTunerBandwidth(value.Hz);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -749,7 +753,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         }
 
         // Get the amount of the supported gains.
-        int amountTunerGains = LibRtlSdr.rtlsdr_get_tuner_gains(_deviceHandle!, null!);
+        int amountTunerGains = _device.GetTunerGains(null);
 
         // If we got less or equal to 0, there is an error.
         if (amountTunerGains <= 0)
@@ -761,7 +765,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
 
         // Get the supported gains.
         int[] supportedGains = new int[amountTunerGains];
-        int returnCode = LibRtlSdr.rtlsdr_get_tuner_gains(_deviceHandle!, supportedGains);
+        int returnCode = _device.GetTunerGains(supportedGains);
 
         // If we got 0 or less, there is an error.
         if (returnCode <= 0)
@@ -817,7 +821,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             }
 
             // Get the value from the device.
-            int returnValue = LibRtlSdr.rtlsdr_get_tuner_gain(_deviceHandle!);
+            int returnValue = _device.GetTunerGain();
 
             // Return the value. 0 is a valid reading here (see remarks), so it is not
             // treated as an error code.
@@ -856,7 +860,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the gain for the device
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_tuner_gain(_deviceHandle!, gain);
+                int returnValue = _device.SetTunerGain(gain);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -885,7 +889,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_agc_mode(_deviceHandle!, (int)value);
+                int returnValue = _device.SetAgcMode((int)value);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -915,7 +919,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_testmode(_deviceHandle!, (int)value);
+                int returnValue = _device.SetTestMode((int)value);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -941,7 +945,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         get
         {
             // Get the value from the device.
-            int returnValue = LibRtlSdr.rtlsdr_get_freq_correction(_deviceHandle!);
+            int returnValue = _device.GetFreqCorrection();
 
             // Return the value.
             return returnValue;
@@ -950,7 +954,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_freq_correction(_deviceHandle!, value);
+                int returnValue = _device.SetFreqCorrection(value);
 
                 // If the returned value is -2, it means, that the value was same as previously.
                 // Hide this error.
@@ -996,7 +1000,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         get
         {
             // Get the value from the device.
-            int returnValue = LibRtlSdr.rtlsdr_get_direct_sampling(_deviceHandle!);
+            int returnValue = _device.GetDirectSampling();
 
             // If we got less than 0, there is an error.
             if (returnValue < 0)
@@ -1014,13 +1018,13 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Changing mode re-applies the current center frequency through the path being
             // entered. Read it before the switch to decide whether that will be meaningful:
             // the raw call is used because 0 Hz is a legitimate answer here, not an error.
-            uint currentFrequencyHz = LibRtlSdr.rtlsdr_get_center_freq(_deviceHandle!);
+            uint currentFrequencyHz = _device.GetCenterFreq();
             bool enabling = value != DirectSamplingModes.Disabled;
 
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_direct_sampling(_deviceHandle!, (int)value);
+                int returnValue = _device.SetDirectSampling((int)value);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -1069,7 +1073,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         get
         {
             // Get the value from the device.
-            int returnValue = LibRtlSdr.rtlsdr_get_offset_tuning(_deviceHandle!);
+            int returnValue = _device.GetOffsetTuning();
 
             // If we got less than 0, there is an error.
             if (returnValue < 0)
@@ -1086,7 +1090,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_offset_tuning(_deviceHandle!, (int)value);
+                int returnValue = _device.SetOffsetTuning((int)value);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -1130,7 +1134,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
-                int returnValue = LibRtlSdr.rtlsdr_set_dithering(_deviceHandle!, (int)value);
+                int returnValue = _device.SetDithering((int)value);
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
@@ -1154,7 +1158,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     public void ResetDeviceBuffer()
     {
         // Reset the device's buffer.
-        int returnCode = LibRtlSdr.rtlsdr_reset_buffer(_deviceHandle!);
+        int returnCode = _device.ResetBuffer();
 
         // Other error was happened.
         if (returnCode != 0)
@@ -1245,7 +1249,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // Set the new value on the device.
         ExecuteWithSuppression(() =>
         {
-            int returnValue = LibRtlSdr.rtlsdr_set_bias_tee(_deviceHandle!, (int)mode);
+            int returnValue = _device.SetBiasTee((int)mode);
 
             // If we did not get 0, there is an error.
             if (returnValue != 0)
@@ -1290,7 +1294,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // Set the new value on the device.
         ExecuteWithSuppression(() =>
         {
-            int returnValue = LibRtlSdr.rtlsdr_set_bias_tee_gpio(_deviceHandle!, gpio, (int)mode);
+            int returnValue = _device.SetBiasTeeGpio(gpio, (int)mode);
 
             // If we did not get 0, there is an error.
             if (returnValue != 0)
@@ -1342,7 +1346,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // Set the new value on the device.
         ExecuteWithSuppression(() =>
         {
-            int returnValue = LibRtlSdr.rtlsdr_set_gpio(_deviceHandle!, (int)mode, gpio);
+            int returnValue = _device.SetGpio((int)mode, gpio);
 
             // If we did not get 0, there is an error.
             if (returnValue != 0)
@@ -1420,8 +1424,8 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // callback would crash the process.
             if (workerStopped)
             {
-                // Dispose the safe handle, which automatically calls rtlsdr_close
-                _deviceHandle?.Dispose();
+                // Dispose the device, which releases its handle and so calls rtlsdr_close
+                _device.Dispose();
             }
         }
 

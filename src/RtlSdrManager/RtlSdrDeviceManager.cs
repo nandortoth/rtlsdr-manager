@@ -50,6 +50,14 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// </summary>
     private readonly Dictionary<string, RtlSdrManagedDevice> _managedDevices;
 
+    /// <summary>
+    /// The native library that devices are enumerated and opened through.
+    /// </summary>
+    /// <remarks>
+    /// Always <see cref="NativeRtlSdrLibrary"/> outside the unit tests, which substitute a fake.
+    /// </remarks>
+    private readonly IRtlSdrLibrary _library;
+
     #endregion
 
     #region Constructor and Indexer
@@ -57,8 +65,21 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// <summary>
     /// Create a new RtlSdrDeviceManager instance for RTL-SDR devices.
     /// </summary>
-    private RtlSdrDeviceManager()
+    private RtlSdrDeviceManager() : this(NativeRtlSdrLibrary.Instance)
     {
+    }
+
+    /// <summary>
+    /// Create a manager working through the given native library.
+    /// </summary>
+    /// <param name="library">The native library to enumerate and open devices through.</param>
+    /// <remarks>
+    /// Exists for the unit tests, which pass a fake. Everything else uses <see cref="Instance"/>.
+    /// </remarks>
+    internal RtlSdrDeviceManager(IRtlSdrLibrary library)
+    {
+        _library = library;
+
         // Initialize the dictionary for the managed devices.
         _managedDevices = new Dictionary<string, RtlSdrManagedDevice>();
 
@@ -248,7 +269,7 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// Get fundamental information about the device.
     /// </summary>
     /// <exception cref="RtlSdrLibraryExecutionException"></exception>
-    private static DeviceInfo GetDeviceInfo(uint deviceIndex)
+    private DeviceInfo GetDeviceInfo(uint deviceIndex)
     {
         // Create buffers, where the results will be stored.
         byte[] serialBuffer = new byte[256];
@@ -256,11 +277,11 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
         byte[] productBuffer = new byte[256];
 
         // Get the device name.
-        IntPtr nameBufferPtr = LibRtlSdr.rtlsdr_get_device_name(deviceIndex);
+        IntPtr nameBufferPtr = _library.GetDeviceName(deviceIndex);
         string? nameBuffer = Marshal.PtrToStringUTF8(nameBufferPtr);
 
         // Get the other data of the device.
-        int returnCode = LibRtlSdr.rtlsdr_get_device_usb_strings(deviceIndex,
+        int returnCode = _library.GetDeviceUsbStrings(deviceIndex,
             manufacturerBuffer, productBuffer, serialBuffer);
         if (returnCode != 0)
         {
@@ -283,10 +304,10 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// An empty dictionary is returned when there is no device on the system.
     /// </summary>
     /// <returns>Fundamental information of the devices, keyed by device index.</returns>
-    private static Dictionary<uint, DeviceInfo> GetAllDeviceInfo()
+    private Dictionary<uint, DeviceInfo> GetAllDeviceInfo()
     {
         // Check the number of the devices on the system.
-        uint deviceCount = LibRtlSdr.rtlsdr_get_device_count();
+        uint deviceCount = _library.GetDeviceCount();
 
         // Create the list, which will contain the devices.
         var devices = new Dictionary<uint, DeviceInfo>();
@@ -459,7 +480,7 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
         using var suppressionScope = new SuppressionScope();
 
         // Create a new RtlSdrManagedDevice instance.
-        var managedDevice = new RtlSdrManagedDevice(device);
+        var managedDevice = new RtlSdrManagedDevice(device, _library);
 
         // Add the device to the dictionary.
         _managedDevices.Add(friendlyName, managedDevice);

@@ -75,8 +75,7 @@ public sealed partial class RtlSdrManagedDevice
             int returnCode;
             fixed (byte* bufferPointer = buffer)
             {
-                returnCode = LibRtlSdr.rtlsdr_read_sync(_deviceHandle!,
-                    (IntPtr)bufferPointer, requestedBytes, out receivedBytes);
+                returnCode = _device.ReadSync((IntPtr)bufferPointer, requestedBytes, out receivedBytes);
             }
 
             // Overflow happened.

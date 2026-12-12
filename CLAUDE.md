@@ -287,7 +287,7 @@ src/RtlSdrManager/
   RtlSdrManagedDevice.Async.cs    Asynchronous sample reading (both delivery modes)
   RtlSdrManagedDevice.Sync.cs     Synchronous sample reading
   Frequency.cs, IQData.cs, ...    Value types
-  Interop/                        P/Invoke, native resolver, console suppressor
+  Interop/                        P/Invoke, native seam, native resolver, console suppressor
   Modes/                          Configuration enums
   Hardware/                       Tuner type definitions
   Exceptions/                     Custom exception types
@@ -306,6 +306,15 @@ design/icon/                      Package icon sources
 
 `RtlSdrManagedDevice` is a `partial` class split across three files by concern. Internals are
 exposed to the test project via `InternalsVisibleTo` in the csproj.
+
+**Every native call goes through the seam in `Interop/`.** `IRtlSdrLibrary` covers enumeration
+and opening, `IRtlSdrDevice` one opened device; `NativeRtlSdrLibrary` and `NativeRtlSdrDevice`
+forward to `LibRtlSdr` and, with `SafeRtlSdrHandle` closing the device, are the only classes
+that call it. They are pass-throughs on
+purpose: raw return codes in and out, no logic, because logic there is logic the unit tests'
+fake cannot reach. `RtlSdrManagedDevice` and `RtlSdrDeviceManager` must never call `LibRtlSdr`
+directly; `librtlsdr` is installed on the development machine, so a stray real call from a test
+would pass here and fail wherever it is not.
 
 ## Native Interop Rules
 

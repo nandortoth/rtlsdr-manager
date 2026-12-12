@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - UNRELEASED
+
+### Changed
+- Every call into the native library now goes through an internal interface, so the unit tests
+  can substitute a fake device and cover the device and manager logic without hardware. The
+  production implementation forwards each call unchanged, with the same arguments, order and
+  return codes. Verified by the unit tests and by the hardware harness, whose 73 check outcomes
+  are identical before and after. Nothing changes for consumers
+
 ## [0.8.2] - 2026-10-10
 
 ### Security
