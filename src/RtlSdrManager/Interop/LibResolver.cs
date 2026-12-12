@@ -132,30 +132,58 @@ internal static class LibResolver
     }
 
     /// <summary>
+    /// A function every librtlsdr exports, checked to tell librtlsdr from another library.
+    /// </summary>
+    /// <remarks>
+    /// The first one the device manager calls, so a library without it could not have been
+    /// used anyway.
+    /// </remarks>
+    private const string ProbeExport = "rtlsdr_get_device_count";
+
+    /// <summary>
     /// Load the library the environment variable names, or explain why it cannot be.
     /// </summary>
-    private static IntPtr LoadConfigured(string path, INativeLibraryLoader loader)
+    private static IntPtr LoadConfigured(string configuredPath, INativeLibraryLoader loader)
     {
         const string Remedy = "Correct the path, or unset the variable to use the installed librtlsdr.";
 
+        // Resolved against the current directory first. The existence check would use it, but
+        // the native loader treats a bare file name as a name to search the system for, so
+        // "librtlsdr.so" would pass the check here and then quietly load the installed copy.
+        string path = Path.GetFullPath(configuredPath);
+        string setTo = path == configuredPath
+            ? $"{LibraryPathVariable} is set to '{configuredPath}'"
+            : $"{LibraryPathVariable} is set to '{configuredPath}', which resolves to '{path}'";
+
         if (!loader.FileExists(path))
         {
-            throw new DllNotFoundException(
-                $"{LibraryPathVariable} is set to '{path}', but there is no file there. {Remedy}");
+            throw new DllNotFoundException($"{setTo}, but there is no file there. {Remedy}");
         }
 
+        IntPtr handle;
         try
         {
-            return loader.Load(path);
+            handle = loader.Load(path);
         }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException)
         {
             // The loader's message carries the operating system's reason, which is the part
             // that tells a wrong architecture from a corrupt or unrelated file.
             throw new DllNotFoundException(
-                $"{LibraryPathVariable} is set to '{path}', but that file could not be loaded as " +
-                $"librtlsdr: {ex.Message.TrimEnd('.')}. {Remedy}", ex);
+                $"{setTo}, but that file could not be loaded as librtlsdr: " +
+                $"{ex.Message.TrimEnd('.')}. {Remedy}", ex);
         }
+
+        // A file that loads can still be some other library. Without this the failure would
+        // surface as a missing entry point on the first call, far from its cause.
+        if (!loader.HasExport(handle, ProbeExport))
+        {
+            loader.Free(handle);
+            throw new DllNotFoundException(
+                $"{setTo}, but that file is not librtlsdr: it does not provide {ProbeExport}. {Remedy}");
+        }
+
+        return handle;
     }
 
     /// <summary>
@@ -267,5 +295,9 @@ internal static class LibResolver
             NativeLibrary.TryLoad(libraryName, assembly, searchPath, out handle);
 
         public IntPtr Load(string path) => NativeLibrary.Load(path);
+
+        public bool HasExport(IntPtr handle, string name) => NativeLibrary.TryGetExport(handle, name, out _);
+
+        public void Free(IntPtr handle) => NativeLibrary.Free(handle);
     }
 }

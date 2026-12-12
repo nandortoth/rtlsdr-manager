@@ -16,6 +16,7 @@
 
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Tests.Fakes;
@@ -187,6 +188,54 @@ public class DeviceManagerTests
         Assert.Equal(1, manager.CountManagedDevices);
 
         manager.CloseAllManagedDevice();
+    }
+
+    [Fact]
+    public async Task OpeningADevice_DoesNotBlockTheManager_AndHoldsItsName()
+    {
+        // Opening takes a while on real hardware. Holding the manager's lock throughout used
+        // to block anything else touching the manager, including a SamplesAvailable handler of
+        // another device, which stalls that device's transfers.
+        RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
+        using var entered = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        library.DeviceFactory = index =>
+        {
+            if (index == 1)
+            {
+                entered.Set();
+                proceed.Wait(FakeRtlSdrDevice.WaitLimit);
+            }
+
+            return new FakeRtlSdrDevice();
+        };
+        manager.OpenManagedDevice(0, "first");
+
+        try
+        {
+            Task opening = Task.Run(() => manager.OpenManagedDevice(1, "second"));
+            Assert.True(entered.Wait(FakeRtlSdrDevice.WaitLimit));
+
+            // While "second" is being opened, the manager still answers.
+            await Task.Run(() =>
+            {
+                Assert.Equal(1, manager.CountManagedDevices);
+                Assert.Equal("00000001", manager["first"].DeviceInfo.Serial);
+                Assert.Single(manager);
+            }).WaitAsync(TimeSpan.FromSeconds(2));
+
+            // And the name being opened is already taken.
+            Assert.Throws<ArgumentException>(() => manager.OpenManagedDevice(0, "second"));
+
+            proceed.Set();
+            await opening.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            Assert.Equal(2, manager.CountManagedDevices);
+        }
+        finally
+        {
+            proceed.Set();
+            manager.CloseAllManagedDevice();
+        }
     }
 
     [Fact]

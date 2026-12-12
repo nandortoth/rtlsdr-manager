@@ -47,6 +47,12 @@ internal sealed class FakeNativeLibraryLoader : INativeLibraryLoader
     /// <summary>Every attempt to load, in order: paths, or "default" for the standard resolution.</summary>
     public List<string> LoadAttempts { get; } = [];
 
+    /// <summary>Loaded libraries that are not librtlsdr: they export none of its functions.</summary>
+    public HashSet<IntPtr> ForeignLibraries { get; } = [];
+
+    /// <summary>Libraries released, in order.</summary>
+    public List<IntPtr> Freed { get; } = [];
+
     public string? GetEnvironmentVariable(string name) =>
         name == LibResolver.LibraryPathVariable ? LibraryPathVariable : null;
 
@@ -71,4 +77,8 @@ internal sealed class FakeNativeLibraryLoader : INativeLibraryLoader
         LoadAttempts.Add(path);
         return Loadable.TryGetValue(path, out IntPtr handle) ? handle : throw LoadFailure;
     }
+
+    public bool HasExport(IntPtr handle, string name) => !ForeignLibraries.Contains(handle);
+
+    public void Free(IntPtr handle) => Freed.Add(handle);
 }

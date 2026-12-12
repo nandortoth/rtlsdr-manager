@@ -18,6 +18,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Channels;
@@ -164,6 +165,18 @@ public sealed partial class RtlSdrManagedDevice
     /// waiting the full five seconds; nothing in the library changes it.
     /// </remarks>
     internal TimeSpan StopJoinTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How often <see cref="StopReadSamplesAsync"/> repeats the cancel while it waits.
+    /// </summary>
+    /// <remarks>
+    /// rtlsdr_cancel_async acts only on a reading that is already running, and
+    /// rtlsdr_read_async starts the reading afresh, so a cancel sent between
+    /// <see cref="StartReadSamplesAsync"/> returning and the native reading starting is lost.
+    /// Repeating it until the worker ends closes that window; a cancel that finds nothing
+    /// running does nothing.
+    /// </remarks>
+    private static readonly TimeSpan StopCancelRetryInterval = TimeSpan.FromMilliseconds(10);
 
     /// <summary>
     /// Event to notify subscribers, if the new samples are available.
@@ -612,6 +625,14 @@ public sealed partial class RtlSdrManagedDevice
     /// <exception cref="RtlSdrLibraryExecutionException"></exception>
     private void SamplesAsyncReader(object? readLength)
     {
+        // A stop that arrived before this thread got here: do not start a reading at all.
+        // StopReadSamplesAsync repeats its cancel for the case where the stop lands after
+        // this check but before the native reading is running.
+        if (_stopRequested)
+        {
+            return;
+        }
+
         // Read from device. The call blocks until the reading is canceled or fails.
         // The buffer count is the value captured at StartReadSamplesAsync rather than 0:
         // zero means "use your own default" to the native layer, which is what made
@@ -852,21 +873,29 @@ public sealed partial class RtlSdrManagedDevice
         // requested cancel can produce) and cancel the reading. Do not throw on failure
         // here: the callback may have canceled the reading already (on a captured error),
         // in which case this request fails although the reading is finished.
+        Thread worker = _asyncWorker;
         int cancelReturnCode = RequestStopReading();
 
-        // Wait for the worker thread to finish. The join is bounded: if the cancel
-        // request genuinely failed while the device keeps streaming, an unbounded
-        // join would never return. On timeout, keep all state intact and throw: the caller
-        // can retry, or Dispose will leak the resources safely rather than free them under a
-        // still-running native callback. That covers the worker, the buffers, the device
-        // context, and the stop request, which the worker still reads when the native read
-        // eventually returns.
-        if (!_asyncWorker.Join(StopJoinTimeout))
+        // Wait for the worker thread to finish, repeating the cancel: right after
+        // StartReadSamplesAsync the native reading may not be running yet, and a cancel sent
+        // then is lost (see StopCancelRetryInterval). The wait is bounded: if the device keeps
+        // streaming regardless, an unbounded one would never return. On timeout, keep all
+        // state intact and throw: the caller can retry, or Dispose will leak the resources
+        // safely rather than free them under a still-running native callback. That covers the
+        // worker, the buffers, the device context, and the stop request, which the worker
+        // still reads when the native read eventually returns.
+        var waited = Stopwatch.StartNew();
+        while (!worker.Join(StopCancelRetryInterval))
         {
-            throw new RtlSdrLibraryExecutionException(
-                "Problem happened during stopping asynchronous data reading. " +
-                "The reading did not stop in time. " +
-                $"Error code: {cancelReturnCode}, device index: {DeviceInfo.Index}.");
+            if (waited.Elapsed >= StopJoinTimeout)
+            {
+                throw new RtlSdrLibraryExecutionException(
+                    "Problem happened during stopping asynchronous data reading. " +
+                    "The reading did not stop in time. " +
+                    $"Error code: {cancelReturnCode}, device index: {DeviceInfo.Index}.");
+            }
+
+            cancelReturnCode = RequestStopReading();
         }
 
         // Release the worker.

@@ -149,6 +149,21 @@ public class GainConfigurationTests
         Assert.Throws<InvalidOperationException>(() => device.TunerGain);
     }
 
+    [Fact]
+    public void TunerGain_AfterAFailedWrite_CannotBeRead()
+    {
+        // The device forgets its gain when a write fails and reports 0, which the getter used
+        // to pass on as a real 0.0 dB while remembering the earlier, successful value.
+        using RtlSdrManagedDevice device = CreateManual(out FakeRtlSdrDevice fake);
+        device.TunerGain = 49.6;
+        fake.Fail(SetTunerGain, -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.TunerGain = 20.7);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => device.TunerGain);
+        TestDevices.AssertMessageContains(exception, "Set TunerGain first.");
+    }
+
     #endregion
 
     #region Supported gains

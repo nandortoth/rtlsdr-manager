@@ -82,6 +82,8 @@ internal sealed class FakeRtlSdrDevice
     private bool _cancelRequested;
     private bool _ignoreCancel;
     private bool _released;
+    private bool _holdReadingStart;
+    private bool _readingStartHeld;
     private int? _endCode;
 
     #region Device state
@@ -156,6 +158,31 @@ internal sealed class FakeRtlSdrDevice
             lock (_sync)
             {
                 _ignoreCancel = value;
+                Monitor.PulseAll(_sync);
+            }
+        }
+    }
+
+    /// <summary>
+    /// When true, <see cref="ReadAsync"/> waits on entry, before the reading counts as
+    /// running, until this is set back to false: the window between a reading being started
+    /// and the device actually streaming. A cancel sent in that window is lost, as it is on
+    /// the device.
+    /// </summary>
+    public bool HoldReadingStart
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _holdReadingStart;
+            }
+        }
+        set
+        {
+            lock (_sync)
+            {
+                _holdReadingStart = value;
                 Monitor.PulseAll(_sync);
             }
         }
@@ -251,6 +278,12 @@ internal sealed class FakeRtlSdrDevice
     /// </summary>
     /// <exception cref="TimeoutException">Thrown when none starts in time.</exception>
     public void WaitForReading() => WaitUntil(() => _readingActive, "no reading started");
+
+    /// <summary>
+    /// Wait until a reading is being held at its start by <see cref="HoldReadingStart"/>.
+    /// </summary>
+    /// <exception cref="TimeoutException">Thrown when none arrives in time.</exception>
+    public void WaitForHeldReadingStart() => WaitUntil(() => _readingStartHeld, "no reading reached its start");
 
     /// <summary>
     /// Wait until no asynchronous reading is running.
@@ -421,6 +454,8 @@ internal sealed class FakeRtlSdrDevice
     {
         if (Enter(nameof(SetTunerGain), out int failure, gain))
         {
+            // Like the center frequency, the device forgets its gain when a write fails.
+            TunerGain = 0;
             return failure;
         }
 
@@ -507,6 +542,15 @@ internal sealed class FakeRtlSdrDevice
 
         lock (_sync)
         {
+            // Not yet running: a cancel arriving now finds nothing to cancel.
+            _readingStartHeld = _holdReadingStart;
+            Monitor.PulseAll(_sync);
+            while (_holdReadingStart)
+            {
+                Monitor.Wait(_sync);
+            }
+
+            _readingStartHeld = false;
             _readingActive = true;
             _cancelRequested = false;
             _released = false;

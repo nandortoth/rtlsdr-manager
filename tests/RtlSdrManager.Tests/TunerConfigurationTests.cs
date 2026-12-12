@@ -198,6 +198,20 @@ public class TunerConfigurationTests
     }
 
     [Fact]
+    public void TunerBandwidthSelectionMode_SelectingManualAgain_KeepsTheBandwidth()
+    {
+        // Selecting the mode the device is already in changes nothing on the device.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
+        device.TunerBandwidth = Frequency.FromMHz(1);
+
+        device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
+
+        Assert.Equal(Frequency.FromMHz(1), device.TunerBandwidth);
+        Assert.Equal(["SetTunerBandwidth(1000000)"], fake.Calls);
+    }
+
+    [Fact]
     public void TunerBandwidthSelectionMode_ReturningToManual_ForgetsTheOldBandwidth()
     {
         using RtlSdrManagedDevice device = TestDevices.Create(out _);

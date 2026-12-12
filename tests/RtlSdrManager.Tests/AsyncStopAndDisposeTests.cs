@@ -17,6 +17,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Tests.Fakes;
 using Xunit;
@@ -58,7 +59,7 @@ public class AsyncStopAndDisposeTests
         device.StopReadSamplesAsync();
 
         Assert.False(fake.IsReading);
-        Assert.Equal(1, fake.CountOf(CancelAsync));
+        Assert.True(fake.CountOf(CancelAsync) >= 1);
         Assert.Null(device.AsyncReadException);
         Assert.Throws<InvalidOperationException>(() => device.AsyncBuffer);
     }
@@ -92,6 +93,35 @@ public class AsyncStopAndDisposeTests
         device.StopReadSamplesAsync();
 
         Assert.Null(device.AsyncReadException);
+    }
+
+    [Fact]
+    public async Task Stop_RightAfterStart_BeforeTheDeviceIsStreaming_StillStopsTheReading()
+    {
+        // The device ignores a cancel until its reading is running, so a stop that landed in
+        // that window used to be lost: the stop timed out, and from Dispose the device was left
+        // open and streaming. Held here so the first cancel always lands in it.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.HoldReadingStart = true);
+        device.StopJoinTimeout = TimeSpan.FromSeconds(3);
+        try
+        {
+            device.StartReadSamplesAsync();
+            fake.WaitForHeldReadingStart();
+
+            Task stop = Task.Run(device.StopReadSamplesAsync);
+            TestDevices.WaitUntil(() => fake.CountOf(CancelAsync) >= 1, "a cancel before the reading runs");
+            fake.HoldReadingStart = false;
+
+            await stop.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            Assert.False(fake.IsReading);
+            Assert.Null(device.AsyncReadException);
+        }
+        finally
+        {
+            fake.HoldReadingStart = false;
+            fake.Release();
+        }
     }
 
     #endregion
@@ -250,6 +280,37 @@ public class AsyncStopAndDisposeTests
 
         Assert.Same(original, device.AsyncReadException);
         Assert.Equal(1, fake.CloseCount);
+    }
+
+    [Fact]
+    public async Task DisposingTwiceAtOnce_DoesTheWorkOnce()
+    {
+        // For example a direct Dispose racing the manager closing the same device. The second
+        // used to start while the first was still stopping the reading, and the two could
+        // record a spurious error or throw.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.IgnoreCancel = true);
+        try
+        {
+            device.StartReadSamplesAsync();
+            fake.WaitForReading();
+            Task first = Task.Run(device.Dispose);
+            TestDevices.WaitUntil(() => fake.CountOf(CancelAsync) >= 1, "the first disposal to start stopping");
+
+            // Returns at once, while the first is still waiting for the reading to stop.
+            await Task.Run(device.Dispose).WaitAsync(FakeRtlSdrDevice.WaitLimit);
+            Assert.False(first.IsCompleted);
+
+            fake.Release();
+            await first.WaitAsync(FakeRtlSdrDevice.WaitLimit);
+        }
+        finally
+        {
+            fake.Release();
+        }
+
+        Assert.Equal(1, fake.CountOf("Dispose"));
+        Assert.Null(device.AsyncReadException);
     }
 
     #endregion

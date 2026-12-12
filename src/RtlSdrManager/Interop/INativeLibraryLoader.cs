@@ -72,4 +72,18 @@ internal interface INativeLibraryLoader
     /// <exception cref="DllNotFoundException">Thrown when the library cannot be loaded.</exception>
     /// <exception cref="BadImageFormatException">Thrown when the file is not a valid library.</exception>
     IntPtr Load(string path);
+
+    /// <summary>
+    /// Check whether a loaded library exports a function.
+    /// </summary>
+    /// <param name="handle">The loaded library.</param>
+    /// <param name="name">The function's name.</param>
+    /// <returns>True when the library exports it.</returns>
+    bool HasExport(IntPtr handle, string name);
+
+    /// <summary>
+    /// Release a loaded library.
+    /// </summary>
+    /// <param name="handle">The loaded library.</param>
+    void Free(IntPtr handle);
 }

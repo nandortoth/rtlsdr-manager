@@ -92,6 +92,46 @@ public class LibResolverTests
         Assert.Same(invalid, exception.InnerException);
     }
 
+    [Fact]
+    public void RelativeConfiguredPath_IsResolvedAgainstTheCurrentDirectory()
+    {
+        // A bare name would otherwise pass the existence check here and then be searched for
+        // by the system loader, which finds the installed copy instead.
+        string fullPath = Path.GetFullPath("librtlsdr.so");
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = "librtlsdr.so" };
+        loader.ExistingFiles.Add(fullPath);
+        loader.Loadable[fullPath] = ConfiguredHandle;
+
+        Assert.Equal(ConfiguredHandle, Resolve(loader, OSPlatform.Linux));
+        Assert.Equal([fullPath], loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void RelativeConfiguredPath_ThatDoesNotExist_NamesWhereItLooked()
+    {
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = "librtlsdr.so" };
+
+        var exception = Assert.Throws<DllNotFoundException>(() => Resolve(loader, OSPlatform.Linux));
+
+        TestDevices.AssertMessageContains(exception, $"which resolves to '{Path.GetFullPath("librtlsdr.so")}'");
+    }
+
+    [Fact]
+    public void ConfiguredPath_ThatIsAnotherLibrary_Fails_AndIsReleased()
+    {
+        // Pointing it at, say, the USB library used to load fine and then fail on the first
+        // call with a missing entry point, far from the cause.
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured };
+        loader.ExistingFiles.Add(Configured);
+        loader.Loadable[Configured] = ConfiguredHandle;
+        loader.ForeignLibraries.Add(ConfiguredHandle);
+
+        var exception = Assert.Throws<DllNotFoundException>(() => Resolve(loader, OSPlatform.OSX));
+
+        TestDevices.AssertMessageContains(exception, "is not librtlsdr", "rtlsdr_get_device_count");
+        Assert.Equal([ConfiguredHandle], loader.Freed);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

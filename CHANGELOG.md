@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already disposed now throws `ArgumentException`, as for any name not in use, and a disposed
   device can no longer be looked up by name, so keep your own reference to it if you need its
   `AsyncReadException` afterward. Disposing from another thread is safe for the manager, and
-  so is disposing devices while enumerating it; `CloseAllManagedDevice` is unaffected
+  so is disposing devices while enumerating it; `CloseAllManagedDevice` is unaffected. The
+  manager as a whole can now be used from several threads: devices can be opened, looked up,
+  enumerated, closed and disposed concurrently
 - **BREAKING**: mistakes in using the KerberosSDR features are now reported as usage errors
   instead of device failures, since the device is never asked. Disabling `KerberosSDRMode`
   after enabling it, and setting `FrequencyDitheringMode` or calling `SetGPIO` without
@@ -24,13 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pin outside 0 to 7, which is now checked first, the same way `SetBiasTeeGPIO` does
 - **BREAKING**: reading `TunerBandwidth` in manual selection mode before a bandwidth has been
   set throws `InvalidOperationException`, like the other properties with nothing set yet. It
-  used to report 0 Hz, which was not what the device was using: selecting manual mode does not
-  change the device's bandwidth
+  used to report 0 Hz, which was not what the device was using: switching to manual mode does
+  not change the device's bandwidth. Selecting manual mode while already in it keeps the
+  bandwidth that was set
 - **BREAKING**: when `RTLSDR_LIBRARY_PATH` is set but names a file that does not exist or
   cannot be loaded, the first call into the device now throws `DllNotFoundException` naming the
   path and the reason. It used to fall back to the installed library without a word, so a
-  mistyped path quietly ran a different library than the one intended. An empty or blank value
-  still counts as unset. The variable is now described in the README
+  mistyped path quietly ran a different library than the one intended. A relative path is
+  resolved against the current directory, and a file that loads but is not librtlsdr is
+  refused as well. An empty or blank value still counts as unset. The variable is now
+  described in the README
 - The way the native library is located is now covered by unit tests for every platform, on any
   platform, including the order of the install locations tried on macOS, Linux and Windows.
   Those locations and their order are unchanged
@@ -54,6 +59,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changing. Contributor tooling only; nothing changes for consumers
 
 ### Fixed
+- Stopping an asynchronous reading immediately after starting it could fail: the device
+  ignores a stop until its reading is actually running, so a stop that arrived first was lost.
+  `StopReadSamplesAsync` then waited its full timeout and threw, and `Dispose` left the device
+  open and streaming. The stop is now repeated until the reading ends
+- After a rejected `TunerGain` write, reading `TunerGain` returned 0.0 dB, because the device
+  discards its gain when it rejects a new one. It now throws `InvalidOperationException` until a
+  gain is set successfully, as it does before the first one
+- Disposing the same device from two threads at once, for example directly while
+  `CloseManagedDevice` closes it, could record a spurious `AsyncReadException` or throw. Only
+  the first disposal now does the work; the other returns immediately
 - `FrequencyDitheringMode` always read back as `NotSet`: setting it reached the device but the
   value was never stored. It now reads back what was last set successfully
 - Opening a device whose initial configuration failed left the device open, because nothing

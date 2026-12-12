@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Hardware;
 using RtlSdrManager.Interop;
@@ -132,6 +133,18 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// another thread is using it.
     /// </remarks>
     private volatile bool _disposed;
+
+    /// <summary>
+    /// Set to 1 by the first call to <c>Dispose(bool)</c>, atomically, so that only one call
+    /// does the work.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="_disposed"/> is set only at the end of disposal, so checking it alone let a
+    /// second disposal start while the first was still stopping the reading, for example a
+    /// direct <see cref="Dispose()"/> racing the manager closing the same device. The two
+    /// then stopped the reading together and could record a spurious error.
+    /// </remarks>
+    private int _disposeStarted;
 
     /// <summary>
     /// Called once when the device is disposed explicitly, so the manager that opened it can
@@ -257,7 +270,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
 
     /// <summary>
     /// Enablement of KerberosSDR functionalities:
-    /// FrequencyDitheringModes, GPIOStates.
+    /// <see cref="FrequencyDitheringMode"/> and <see cref="SetGPIO"/>.
     /// Once it is enabled, it cannot be disabled.
     /// </summary>
     /// <exception cref="InvalidOperationException">Thrown when disabling it after it was enabled.</exception>
@@ -630,7 +643,13 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                 case TunerBandwidthSelectionModes.Manual:
                     // Nothing is written to the device, which keeps its current bandwidth
                     // until TunerBandwidth is set; until then there is no bandwidth to report.
-                    _tunerBandwidth = null;
+                    // Selecting manual mode again while in it changes nothing on the device, so
+                    // the bandwidth set in it stays valid.
+                    if (_tunerBandwidthSelectionMode != TunerBandwidthSelectionModes.Manual)
+                    {
+                        _tunerBandwidth = null;
+                    }
+
                     break;
             }
 
@@ -643,9 +662,10 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// Set the tuner bandwidth for the device.
     /// </summary>
     /// <remarks>
-    /// Available in manual bandwidth selection mode only. Selecting manual mode does not
+    /// Available in manual bandwidth selection mode only. Switching to manual mode does not
     /// change the device's bandwidth, so there is nothing to read until a bandwidth has been
-    /// set; reading it before then throws.
+    /// set; reading it before then throws. Selecting manual mode while already in it keeps
+    /// the bandwidth.
     /// </remarks>
     /// <exception cref="InvalidOperationException">Thrown when automatic tuner bandwidth selection mode is enabled,
     /// or when reading it before a bandwidth has been set in manual mode.</exception>
@@ -901,6 +921,12 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
                 {
+                    // rtlsdr_set_tuner_gain sets its cached gain to 0 when the tuner rejects
+                    // a value, so the previous gain is gone from the device. Keeping it here
+                    // would let the getter report that 0 as a real 0.0 dB, which is exactly
+                    // the ambiguity _lastSetTunerGain exists to prevent.
+                    _lastSetTunerGain = null;
+
                     throw new RtlSdrLibraryExecutionException(
                         "Problem happened during setting the tuner gain of the device. " +
                         $"Error code: {returnValue}, device index: {DeviceInfo.Index}.");
@@ -1371,7 +1397,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// <param name="mode">Enabled, Disabled</param>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the GPIO pin is outside 0..7.</exception>
     /// <exception cref="InvalidOperationException">Thrown when KerberosSDR mode is not enabled, or the tuner is not an R820T.</exception>
-    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the request.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the request, or its tuner is not recognized.</exception>
     public void SetGPIO(int gpio, GPIOModes mode)
     {
         // The argument first, the same check and exception as SetBiasTeeGPIO.
@@ -1448,8 +1474,9 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// </remarks>
     private void Dispose(bool disposing)
     {
-        // Check to see if Dispose has already been called.
-        if (_disposed)
+        // Only the first call does the work; any other returns at once, even while the first
+        // is still in progress.
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
         {
             return;
         }

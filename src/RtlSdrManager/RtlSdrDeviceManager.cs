@@ -28,7 +28,6 @@ namespace RtlSdrManager;
 
 /// <summary>
 /// Class for managing RTL-SDR devices.
-/// Open and close managed devices from a single thread.
 /// </summary>
 /// <remarks>
 /// Enumerates the RTL-SDR devices attached to the system and opens them as managed devices.
@@ -38,6 +37,11 @@ namespace RtlSdrManager;
 /// A managed device stays listed until it is closed through <see cref="CloseManagedDevice"/>
 /// or <see cref="CloseAllManagedDevice"/>, or disposed directly. Disposing it, from any
 /// thread, removes it from the manager and frees its friendly name for reuse.
+/// </para>
+/// <para>
+/// The manager can be used from several threads: devices can be opened, looked up,
+/// enumerated, closed and disposed concurrently. A single managed device is not safe to use
+/// from several threads at once; see <see cref="RtlSdrManagedDevice"/>.
 /// </para>
 /// </remarks>
 /// <inheritdoc />
@@ -63,6 +67,19 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
     /// thread, whose handlers may call back into the manager.
     /// </summary>
     private readonly Lock _managedDevicesLock = new();
+
+    /// <summary>
+    /// Friendly names of devices being opened right now, guarded by
+    /// <see cref="_managedDevicesLock"/>.
+    /// </summary>
+    /// <remarks>
+    /// Opening a device takes long enough to matter, so it happens outside the lock with the
+    /// name reserved here. Holding the lock throughout would block anything else that touches
+    /// the manager meanwhile, including a <see cref="RtlSdrManagedDevice.SamplesAvailable"/>
+    /// handler on another device, which runs on that device's transfer thread and would
+    /// stall it.
+    /// </remarks>
+    private readonly HashSet<string> _namesBeingOpened = [];
 
     /// <summary>
     /// The native library that devices are enumerated and opened through.
@@ -499,12 +516,13 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             throw new ArgumentException("Friendly name cannot be empty or whitespace.", nameof(friendlyName));
         }
 
-        // Held for the whole open, so the name cannot be taken between the check and the add.
-        // Opening never disposes a device, so this cannot wait on a reading.
+        // Reserve the name under the lock, so it cannot be taken by another open in the
+        // meantime, then open the device outside it: see _namesBeingOpened for why.
+        DeviceInfo device;
         lock (_managedDevicesLock)
         {
             // Do we have device with this name?
-            if (_managedDevices.ContainsKey(friendlyName))
+            if (_managedDevices.ContainsKey(friendlyName) || _namesBeingOpened.Contains(friendlyName))
             {
                 throw new ArgumentException(
                     $"A managed device with the friendly name '{friendlyName}' already exists.",
@@ -512,13 +530,18 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             }
 
             // Check if the device index exists
-            if (!Devices.TryGetValue(index, out DeviceInfo device))
+            if (!Devices.TryGetValue(index, out device))
             {
                 throw new RtlSdrDeviceException(
                     $"RTL-SDR device with index {index} does not exist. " +
                     $"Available device indices: {string.Join(", ", Devices.Keys)}.");
             }
 
+            _namesBeingOpened.Add(friendlyName);
+        }
+
+        try
+        {
             // Suppress console output during device opening if configured
             // Uses reference-counted global suppressor to prevent file descriptor corruption
             using var suppressionScope = new SuppressionScope();
@@ -530,8 +553,22 @@ public class RtlSdrDeviceManager : IEnumerable<RtlSdrManagedDevice>
             // device that can no longer be used.
             managedDevice.OnDisposed = () => Forget(friendlyName, managedDevice);
 
-            // Add the device to the dictionary.
-            _managedDevices.Add(friendlyName, managedDevice);
+            // Add the device to the dictionary, turning the reservation into the entry.
+            lock (_managedDevicesLock)
+            {
+                _namesBeingOpened.Remove(friendlyName);
+                _managedDevices.Add(friendlyName, managedDevice);
+            }
+        }
+        catch
+        {
+            // The device could not be opened: release the name.
+            lock (_managedDevicesLock)
+            {
+                _namesBeingOpened.Remove(friendlyName);
+            }
+
+            throw;
         }
     }
 

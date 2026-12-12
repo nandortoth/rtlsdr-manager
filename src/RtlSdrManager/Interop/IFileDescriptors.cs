@@ -45,7 +45,8 @@ internal interface IFileDescriptors
     /// </summary>
     /// <param name="source">The descriptor to copy.</param>
     /// <param name="target">The descriptor to replace.</param>
-    /// <returns>The target descriptor, negative on failure.</returns>
+    /// <returns>Negative on failure. On success the value differs by platform, so only its sign
+    /// is meaningful.</returns>
     int Replace(int source, int target);
 
     /// <summary>
