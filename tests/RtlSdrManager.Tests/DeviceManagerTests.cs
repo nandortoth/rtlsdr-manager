@@ -222,7 +222,7 @@ public class DeviceManagerTests
                 Assert.Equal(1, manager.CountManagedDevices);
                 Assert.Equal("00000001", manager["first"].DeviceInfo.Serial);
                 Assert.Single(manager);
-            }).WaitAsync(TimeSpan.FromSeconds(2));
+            }).WaitAsync(FakeRtlSdrDevice.WaitLimit);
 
             // And the name being opened is already taken.
             Assert.Throws<ArgumentException>(() => manager.OpenManagedDevice(0, "second"));

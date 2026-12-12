@@ -289,6 +289,41 @@ public class TunerConfigurationTests
     }
 
     [Fact]
+    public void OffsetTuning_DisablingWhileDirectSampling_IsAUsageError()
+    {
+        // Enabling direct sampling leaves offset tuning on, and the device then refuses to turn
+        // it off with a bare -3.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f =>
+            {
+                f.TunerType = TunerTypes.E4000;
+                f.OffsetTuning = 1;
+                f.DirectSampling = 1;
+            });
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => device.OffsetTuningMode = OffsetTuningModes.Disabled);
+
+        TestDevices.AssertMessageContains(exception, "Disable DirectSamplingMode first");
+        Assert.Equal(0, fake.CountOf(nameof(FakeRtlSdrDevice.SetOffsetTuning)));
+    }
+
+    [Theory]
+    [InlineData(TunerTypes.R820T)]
+    [InlineData(TunerTypes.E4000)]
+    public void OffsetTuning_UndefinedValues_AreRejectedAsArguments(TunerTypes tuner)
+    {
+        // On R82xx tuners an undefined value used to be accepted silently as "disable".
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake, f => f.TunerType = tuner);
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(
+            () => device.OffsetTuningMode = (OffsetTuningModes)2);
+
+        Assert.Equal("value", exception.ParamName);
+        Assert.Equal(0, fake.CountOf(nameof(FakeRtlSdrDevice.SetOffsetTuning)));
+    }
+
+    [Fact]
     public void OffsetTuning_OnAnUnrecognizedTuner_IsLeftToTheDevice()
     {
         // The tuner is asked of the device directly, so an unrecognized one is not refused here.

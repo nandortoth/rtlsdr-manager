@@ -142,7 +142,7 @@ public class DirectSamplingTests
         Assert.Throws<RtlSdrLibraryExecutionException>(() => device.DirectSamplingMode = DirectSamplingModes.Disabled);
 
         var exception = Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
-        TestDevices.AssertMessageContains(exception, "rejected the last change to the center frequency");
+        TestDevices.AssertMessageContains(exception, "center frequency the device is using is not known");
     }
 
     private static int IndexOf(IReadOnlyList<string> calls, string call)

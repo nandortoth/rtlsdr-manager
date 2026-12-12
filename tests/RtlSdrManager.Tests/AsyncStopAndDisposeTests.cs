@@ -295,6 +295,10 @@ public class AsyncStopAndDisposeTests
         // record a spurious error or throw.
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
             f => f.IgnoreCancel = true);
+
+        // Long enough never to expire here: Release() below is what ends the first disposal's
+        // wait, so the test does not depend on how quickly the thread pool runs the second.
+        device.StopJoinTimeout = TimeSpan.FromSeconds(30);
         try
         {
             device.StartReadSamplesAsync();

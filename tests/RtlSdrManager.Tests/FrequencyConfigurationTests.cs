@@ -17,6 +17,7 @@
 using System;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Hardware;
+using RtlSdrManager.Modes;
 using RtlSdrManager.Tests.Fakes;
 using Xunit;
 
@@ -142,7 +143,7 @@ public class FrequencyConfigurationTests
         Assert.Throws<RtlSdrLibraryExecutionException>(() => device.CenterFrequency = Frequency.FromMHz(200));
 
         var exception = Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
-        TestDevices.AssertMessageContains(exception, "rejected the last change to the center frequency",
+        TestDevices.AssertMessageContains(exception, "center frequency the device is using is not known",
             "Set CenterFrequency again.");
     }
 
@@ -247,6 +248,117 @@ public class FrequencyConfigurationTests
             () => device.CenterFrequency = Frequency.FromMHz(7.1));
 
         Assert.DoesNotContain("could not lock", exception.Message, StringComparison.Ordinal);
+    }
+
+    #endregion
+
+    #region Center frequency lost by other settings
+
+    // Several settings make the device re-apply the center frequency, and when that fails it
+    // drops the frequency to 0, which reads as a valid 0 Hz while direct sampling is on. Each
+    // test starts from a known frequency with direct sampling on, so without the fix the
+    // getter would report 0 Hz instead of throwing.
+
+    private static RtlSdrManagedDevice CreateTunedWithDirectSampling(out FakeRtlSdrDevice fake,
+        TunerTypes tuner = TunerTypes.R820T)
+    {
+        RtlSdrManagedDevice device = TestDevices.Create(out fake,
+            f =>
+            {
+                f.TunerType = tuner;
+                f.DirectSampling = 1;
+            });
+        device.CenterFrequency = Frequency.FromMHz(7.1);
+        return device;
+    }
+
+    [Fact]
+    public void CenterFrequency_IsUnknown_AfterARejectedFrequencyCorrection()
+    {
+        using RtlSdrManagedDevice device = CreateTunedWithDirectSampling(out FakeRtlSdrDevice fake);
+        fake.Fail(nameof(FakeRtlSdrDevice.SetFreqCorrection), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.FrequencyCorrection = 10);
+
+        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+    }
+
+    [Fact]
+    public void CenterFrequencyAndSampleRate_AreUnknown_AfterARejectedCrystalChange()
+    {
+        using RtlSdrManagedDevice device = CreateTunedWithDirectSampling(out FakeRtlSdrDevice fake);
+        device.SampleRate = Frequency.FromMHz(2.048);
+        fake.Fail(nameof(FakeRtlSdrDevice.SetXtalFreq), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() =>
+            device.CrystalFrequency = new CrystalFrequency(Frequency.FromMHz(28.8), Frequency.FromMHz(28.8)));
+
+        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+        Assert.Throws<InvalidOperationException>(() => device.SampleRate);
+    }
+
+    [Fact]
+    public void CenterFrequency_IsUnknown_AfterARejectedBandwidth()
+    {
+        using RtlSdrManagedDevice device = CreateTunedWithDirectSampling(out FakeRtlSdrDevice fake);
+        device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
+        fake.Fail(nameof(FakeRtlSdrDevice.SetTunerBandwidth), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.TunerBandwidth = Frequency.FromMHz(1));
+
+        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+    }
+
+    [Fact]
+    public void CenterFrequency_IsUnknown_AfterARejectedReturnToAutomaticBandwidth()
+    {
+        using RtlSdrManagedDevice device = CreateTunedWithDirectSampling(out FakeRtlSdrDevice fake);
+        device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
+        fake.Fail(nameof(FakeRtlSdrDevice.SetTunerBandwidth), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Automatic);
+
+        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+    }
+
+    [Fact]
+    public void CenterFrequency_IsUnknown_AfterARejectedOffsetTuningChange()
+    {
+        // Offset tuning needs the tuner, so this one runs with direct sampling off.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.TunerType = TunerTypes.E4000);
+        device.CenterFrequency = Frequency.FromMHz(100);
+        fake.Fail(nameof(FakeRtlSdrDevice.SetOffsetTuning), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.OffsetTuningMode = OffsetTuningModes.Enabled);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+        TestDevices.AssertMessageContains(exception, "center frequency the device is using is not known");
+    }
+
+    [Fact]
+    public void CenterFrequency_IsUnknown_WhenASampleRateChangeSilentlyLosesIt()
+    {
+        // On R82xx tuners the device re-tunes while changing the rate and ignores whether that
+        // worked, so the change reports success. The rate itself is fine.
+        using RtlSdrManagedDevice device = CreateTunedWithDirectSampling(out FakeRtlSdrDevice fake);
+        fake.SampleRateRetuneFails = true;
+
+        device.SampleRate = Frequency.FromMHz(2.048);
+
+        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+        Assert.Equal(Frequency.FromMHz(2.048), device.SampleRate);
+    }
+
+    [Fact]
+    public void CenterFrequency_StaysKnown_AfterASampleRateChangeThatKeepsIt()
+    {
+        using RtlSdrManagedDevice device = CreateTunedWithDirectSampling(out _);
+
+        device.SampleRate = Frequency.FromMHz(2.048);
+
+        Assert.Equal(Frequency.FromMHz(7.1), device.CenterFrequency);
     }
 
     #endregion

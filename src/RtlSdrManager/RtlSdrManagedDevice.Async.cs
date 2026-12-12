@@ -874,6 +874,9 @@ public sealed partial class RtlSdrManagedDevice
         // here: the callback may have canceled the reading already (on a captured error),
         // in which case this request fails although the reading is finished.
         Thread worker = _asyncWorker;
+
+        // The first cancel's code is the one worth reporting: once a reading is canceling,
+        // every later cancel answers -2, which would read as "nothing was running".
         int cancelReturnCode = RequestStopReading();
 
         // Wait for the worker thread to finish, repeating the cancel: right after
@@ -895,7 +898,7 @@ public sealed partial class RtlSdrManagedDevice
                     $"Error code: {cancelReturnCode}, device index: {DeviceInfo.Index}.");
             }
 
-            cancelReturnCode = RequestStopReading();
+            _ = RequestStopReading();
         }
 
         // Release the worker.

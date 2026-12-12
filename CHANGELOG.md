@@ -29,18 +29,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to report 0 Hz, which was not what the device was using: switching to manual mode does
   not change the device's bandwidth. Selecting manual mode while already in it keeps the
   bandwidth that was set
-- **BREAKING**: enabling `OffsetTuningMode` on an R820T or R828D tuner, or while direct
-  sampling is active, throws `InvalidOperationException` before the device is asked. The device
-  always refuses both, which used to surface as `RtlSdrLibraryExecutionException` with a bare
-  error code. Disabling it on those tuners, where it is never on, now does nothing instead of
-  throwing
+- **BREAKING**: enabling `OffsetTuningMode` on an R820T or R828D tuner, or changing it while
+  direct sampling is active, throws `InvalidOperationException` before the device is asked. The
+  device always refuses these, which used to surface as `RtlSdrLibraryExecutionException` with
+  a bare error code. Disabling it on those tuners, where it is never on, now does nothing
+  instead of throwing, and a value other than `Disabled` or `Enabled` throws
+  `ArgumentOutOfRangeException`
 - **BREAKING**: when `RTLSDR_LIBRARY_PATH` is set but names a file that does not exist or
   cannot be loaded, the first use of `RtlSdrDeviceManager.Instance` now throws
-  `DllNotFoundException` naming the path and the reason. It used to fall back to the installed library without a word, so a
-  mistyped path quietly ran a different library than the one intended. A relative path is
-  resolved against the current directory, and a file that loads but is not librtlsdr is
-  refused as well. An empty or blank value still counts as unset. The variable is now
-  described in the README
+  `DllNotFoundException` naming the path and the reason. It used to fall back to the installed
+  library without a word, so a mistyped path quietly ran a different library than the one
+  intended. A relative path is resolved against the current directory, once, so every native
+  function uses the same file for the life of the process; a file that loads but is not
+  librtlsdr is refused as well. An empty or blank value still counts as unset. The variable is
+  now described in the README
 - The way the native library is located is now covered by unit tests for every platform, on any
   platform, including the order of the install locations tried on macOS, Linux and Windows.
   Those locations and their order are unchanged
@@ -78,8 +80,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After the device rejected a write, several properties reported a value it was not using:
   `TunerGain` read 0.0 dB, `SampleRate` the rejected rate, `CenterFrequency` 0 Hz while direct
   sampling was active, and `FrequencyCorrection` the rejected correction. Each now throws
-  `InvalidOperationException` until a write succeeds. A failed `DirectSamplingMode` switch, which
-  re-applies the frequency, counts as a rejected `CenterFrequency` write
+  `InvalidOperationException` until a write succeeds. A failure of any setting that makes the
+  device re-apply the center frequency counts as a rejected `CenterFrequency` write:
+  `DirectSamplingMode`, `FrequencyCorrection`, `CrystalFrequency`, `OffsetTuningMode` and tuner
+  bandwidth changes, and on R820T/R828D tuners a `SampleRate` change after which the device no
+  longer holds the frequency, which the device itself does not report
+- `TunerGain` kept reporting the last gain set after `TunerGainMode = Manual` was selected
+  again, although the R820T and R828D change their gain when manual mode is selected. Selecting
+  manual mode now forgets the gain, so reading it throws until one is set
 - Setting a `FrequencyCorrection` the device had just rejected reported success without applying
   anything, because the device answers "unchanged" for the value it holds. It now throws,
   explaining to set a different value first
@@ -743,16 +751,24 @@ exception or a call that now throws.
 
 5. **Offset tuning where it cannot work is a usage error** (previously
    `RtlSdrLibraryExecutionException` with error code -2 or -3). Enabling `OffsetTuningMode` on
-   an R820T or R828D tuner, or while direct sampling is active, throws
-   `InvalidOperationException`. Disabling it on those tuners now does nothing, since it is never
-   on there, instead of throwing.
+   an R820T or R828D tuner, or changing it while direct sampling is active, throws
+   `InvalidOperationException`; disable direct sampling first. Disabling it on those tuners now
+   does nothing, since it is never on there, instead of throwing. A value other than `Disabled`
+   or `Enabled` throws `ArgumentOutOfRangeException`.
 
 **Behavior changes to be aware of:**
 
 - **After the device rejects a write, reading the value throws `InvalidOperationException`**
   until a write succeeds. This covers `TunerGain`, `SampleRate`, `CenterFrequency` and
   `FrequencyCorrection`, which used to report a value the device was not using: 0.0 dB, the
-  rejected rate, 0 Hz while direct sampling is active, and the rejected correction.
+  rejected rate, 0 Hz while direct sampling is active, and the rejected correction. Settings
+  that make the device re-apply the center frequency count too: when a `FrequencyCorrection`,
+  `CrystalFrequency`, `OffsetTuningMode`, `DirectSamplingMode` or tuner bandwidth change fails,
+  set `CenterFrequency` again before reading it.
+- **Selecting manual gain mode forgets the gain.** Reading `TunerGain` after setting
+  `TunerGainMode = Manual` throws until a gain is set, even if one was set before: the R820T and
+  R828D change their gain when manual mode is selected, so the earlier value no longer
+  describes the device. Set `TunerGain` after selecting manual mode.
 - **Setting a `FrequencyCorrection` the device rejected last time throws**, because the device
   does not apply a value it believes it already holds. It used to report success without
   applying anything. Set a different value first, then the one wanted.

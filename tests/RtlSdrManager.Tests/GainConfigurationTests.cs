@@ -149,6 +149,23 @@ public class GainConfigurationTests
         Assert.Throws<InvalidOperationException>(() => device.TunerGain);
     }
 
+    [Theory]
+    [InlineData(TunerGainModes.AGC)]
+    [InlineData(TunerGainModes.Manual)]
+    public void TunerGain_AfterSelectingManualModeAgain_CannotBeRead(TunerGainModes via)
+    {
+        // Selecting manual mode reprograms the gain on R82xx tuners (to their minimum) without
+        // changing the gain the device reports, which the getter used to pass on.
+        using RtlSdrManagedDevice device = CreateManual(out _);
+        device.TunerGain = 49.6;
+
+        device.TunerGainMode = via;
+        device.TunerGainMode = TunerGainModes.Manual;
+
+        var exception = Assert.Throws<InvalidOperationException>(() => device.TunerGain);
+        TestDevices.AssertMessageContains(exception, "Set TunerGain first.");
+    }
+
     [Fact]
     public void TunerGain_AfterAFailedWrite_CannotBeRead()
     {

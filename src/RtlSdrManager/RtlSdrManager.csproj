@@ -62,9 +62,9 @@
             - If RTLSDR_LIBRARY_PATH names a file that does not exist, does not load, or is
               not librtlsdr, the first use of RtlSdrDeviceManager.Instance throws
               DllNotFoundException instead of quietly using the installed library.
-            - Enabling OffsetTuningMode on an R820T or R828D tuner, or while direct sampling
-              is active, throws InvalidOperationException instead of a device failure.
-              Disabling it on those tuners now does nothing.
+            - Enabling OffsetTuningMode on an R820T or R828D tuner, or changing it while
+              direct sampling is active, throws InvalidOperationException instead of a device
+              failure. Disabling it on those tuners now does nothing.
 
             CHANGED:
             - RtlSdrDeviceManager can be used from several threads: devices can be opened,
@@ -76,8 +76,12 @@
             - FrequencyDitheringMode always read back as NotSet.
             - After a rejected write, TunerGain, SampleRate, CenterFrequency (with direct
               sampling) and FrequencyCorrection reported values the device was not using;
-              they now throw until a write succeeds. Retrying a rejected FrequencyCorrection
+              they now throw until a write succeeds. That includes the center frequency after
+              any failed setting that re-applies it. Retrying a rejected FrequencyCorrection
               reported success without applying it; it now throws.
+            - TunerGain kept reporting the old gain after manual gain mode was selected again,
+              although the R820T and R828D change their gain then. Set TunerGain after
+              selecting manual mode.
             - A device whose initial configuration failed was left open, and the error named
               device index 0 whichever device it was.
             - The asynchronous buffer declared an overrun one step early, so it could never

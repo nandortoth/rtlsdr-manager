@@ -40,6 +40,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace RtlSdrManager.Interop;
 
@@ -70,8 +71,60 @@ internal static class LibResolver
     /// Call this once during initialization.
     /// </summary>
     public static void Register(Assembly assembly) =>
-        NativeLibrary.SetDllImportResolver(assembly, (libraryName, importingAssembly, searchPath) =>
-            Resolve(libraryName, importingAssembly, searchPath, CurrentPlatform(), SystemLoader.Instance));
+        NativeLibrary.SetDllImportResolver(assembly,
+            new OnceResolver(CurrentPlatform(), SystemLoader.Instance).Resolve);
+
+    /// <summary>
+    /// Resolves librtlsdr once and answers every later request with the same library.
+    /// </summary>
+    /// <remarks>
+    /// The runtime asks the resolver again for each native function, the first time that
+    /// function is called, not once per library. Resolving afresh each time would re-read
+    /// <see cref="LibraryPathVariable"/> and resolve a relative path against whatever the
+    /// current directory is by then, so functions of one session could fail late, or bind to
+    /// different files. Only a library that loaded is kept: a failure is reported again and
+    /// retried on the next request, so correcting the cause can still take effect.
+    /// </remarks>
+    /// <param name="platform">The platform whose install locations to try, or null for none.</param>
+    /// <param name="loader">The environment and loader to use.</param>
+    internal sealed class OnceResolver(OSPlatform? platform, INativeLibraryLoader loader)
+    {
+        /// <summary>
+        /// Serializes resolution, so concurrent first calls load the library once.
+        /// </summary>
+        private readonly Lock _resolveLock = new();
+
+        /// <summary>
+        /// The library once loaded, or zero until then.
+        /// </summary>
+        private IntPtr _handle;
+
+        /// <summary>
+        /// Resolve a library import; see <see cref="LibResolver.Resolve"/>.
+        /// </summary>
+        /// <param name="libraryName">The library being imported.</param>
+        /// <param name="assembly">The importing assembly.</param>
+        /// <param name="searchPath">The search path the import asked for.</param>
+        /// <returns>The loaded library, or zero to let the runtime report it as not found.</returns>
+        public IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+        {
+            // Another library must never be answered with librtlsdr's handle.
+            if (libraryName != LibraryName)
+            {
+                return IntPtr.Zero;
+            }
+
+            lock (_resolveLock)
+            {
+                if (_handle == IntPtr.Zero)
+                {
+                    _handle = LibResolver.Resolve(libraryName, assembly, searchPath, platform, loader);
+                }
+
+                return _handle;
+            }
+        }
+    }
 
     /// <summary>
     /// Find and load librtlsdr, or report why the configured one cannot be used.

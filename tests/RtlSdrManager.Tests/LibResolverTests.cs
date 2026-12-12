@@ -49,6 +49,7 @@ public class LibResolverTests
 
         Assert.Equal(ConfiguredHandle, Resolve(loader, OSPlatform.OSX));
         Assert.Equal([Configured], loader.LoadAttempts);
+        Assert.Empty(loader.Freed);
     }
 
     [Fact]
@@ -142,6 +143,48 @@ public class LibResolverTests
 
         Assert.Equal(DefaultHandle, Resolve(loader, OSPlatform.OSX));
         Assert.Equal(["default"], loader.LoadAttempts);
+    }
+
+    #endregion
+
+    #region Resolving once
+
+    [Fact]
+    public void Resolver_LoadsTheLibraryOnce_ForEveryNativeFunction()
+    {
+        // The runtime asks again for each native function. Resolving afresh would re-read the
+        // variable and re-resolve a relative path against the current directory each time.
+        var loader = new FakeNativeLibraryLoader { DefaultHandle = DefaultHandle };
+        var resolver = new LibResolver.OnceResolver(OSPlatform.OSX, loader);
+
+        Assert.Equal(DefaultHandle, resolver.Resolve("librtlsdr", typeof(LibResolver).Assembly, null));
+        Assert.Equal(DefaultHandle, resolver.Resolve("librtlsdr", typeof(LibResolver).Assembly, null));
+
+        Assert.Equal(["default"], loader.LoadAttempts);
+    }
+
+    [Fact]
+    public void Resolver_DoesNotRememberAFailure()
+    {
+        var loader = new FakeNativeLibraryLoader { LibraryPathVariable = Configured };
+        var resolver = new LibResolver.OnceResolver(OSPlatform.OSX, loader);
+        Assert.Throws<DllNotFoundException>(
+            () => resolver.Resolve("librtlsdr", typeof(LibResolver).Assembly, null));
+
+        loader.ExistingFiles.Add(Configured);
+        loader.Loadable[Configured] = ConfiguredHandle;
+
+        Assert.Equal(ConfiguredHandle, resolver.Resolve("librtlsdr", typeof(LibResolver).Assembly, null));
+    }
+
+    [Fact]
+    public void Resolver_NeverAnswersAnotherLibraryWithTheCachedOne()
+    {
+        var loader = new FakeNativeLibraryLoader { DefaultHandle = DefaultHandle };
+        var resolver = new LibResolver.OnceResolver(OSPlatform.OSX, loader);
+        resolver.Resolve("librtlsdr", typeof(LibResolver).Assembly, null);
+
+        Assert.Equal(IntPtr.Zero, resolver.Resolve("libc", typeof(LibResolver).Assembly, null));
     }
 
     #endregion

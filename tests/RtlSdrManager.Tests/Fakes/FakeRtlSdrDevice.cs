@@ -38,10 +38,25 @@ namespace RtlSdrManager.Tests.Fakes;
 /// It models what the managed code relies on and no more: state that reads back what was
 /// written, a failure code that can be injected into any call, and a log of every call so a
 /// test can check what reached the device and in what order. Where it imitates a native
-/// behavior (the -2 from an unchanged frequency correction, the center frequency dropping to
-/// 0 after a failed tune, the callback running on the thread that called ReadAsync), that is
-/// an assumption about the native library; the hardware harness remains the authority on it.
+/// behavior, that is an assumption about the native library, checked against its source; the
+/// hardware harness remains the authority on it. The behaviors imitated:
 /// </para>
+/// <list type="bullet">
+/// <item>The callback runs on the thread that called <see cref="ReadAsync"/>.</item>
+/// <item>A cancel acts only on a running reading: 0 then, -2 when nothing is running, the
+/// reading has not started running yet, or it is already canceling.</item>
+/// <item>A failed tune drops the stored center frequency to 0, and so does a failure of the
+/// calls that re-tune internally: frequency correction, crystals, offset tuning, direct
+/// sampling, and on R820T/R828D tuners the bandwidth. A sample rate change re-tunes there too
+/// and ignores the result (see <see cref="SampleRateRetuneFails"/>).</item>
+/// <item>A rejected gain is forgotten (the device reports 0); switching to manual gain leaves
+/// the reported gain as it was.</item>
+/// <item>Values stored before the steps that can fail, so a failed write still reads back:
+/// frequency correction, sample rate, crystals, offset tuning, direct sampling.</item>
+/// <item>An unchanged frequency correction answers -2; offset tuning is refused with -2 on
+/// R820T/R828D tuners and with -3 while direct sampling is on.</item>
+/// </list>
+/// <para>
 /// <para>
 /// Asynchronous reading is driven by the test. <see cref="ReadAsync"/> blocks on the worker
 /// thread like the native call does, and runs the callback on that thread for each buffer the
@@ -187,6 +202,26 @@ internal sealed class FakeRtlSdrDevice
                 Monitor.PulseAll(_sync);
             }
         }
+    }
+
+    /// <summary>
+    /// When true, a sample rate change on an R820T/R828D tuner loses the center frequency
+    /// while reporting success, as the device does when its internal re-tune fails.
+    /// </summary>
+    public bool SampleRateRetuneFails { get; set; }
+
+    /// <summary>True for the R820T and R828D tuners, whose bandwidth changes re-tune.</summary>
+    private bool IsR82xx => TunerType is TunerTypes.R820T or TunerTypes.R828D;
+
+    /// <summary>
+    /// A failed internal re-tune: the device drops its stored frequency to 0.
+    /// </summary>
+    /// <param name="failure">The code to return.</param>
+    /// <returns>The code, for returning straight on.</returns>
+    private int LoseFrequency(int failure)
+    {
+        CenterFrequency = 0;
+        return failure;
     }
 
     #endregion
@@ -358,14 +393,13 @@ internal sealed class FakeRtlSdrDevice
 
     public int SetXtalFreq(uint rtlFreq, uint tunerFreq)
     {
-        if (Enter(nameof(SetXtalFreq), out int failure, rtlFreq, tunerFreq))
-        {
-            return failure;
-        }
+        // Stored first; the device then re-applies the sample rate and re-tunes, which is
+        // what can fail.
+        bool failed = Enter(nameof(SetXtalFreq), out int failure, rtlFreq, tunerFreq);
 
         RtlCrystal = rtlFreq;
         TunerCrystal = tunerFreq;
-        return 0;
+        return failed ? LoseFrequency(failure) : 0;
     }
 
     public int GetXtalFreq(out uint rtlFreq, out uint tunerFreq)
@@ -414,14 +448,23 @@ internal sealed class FakeRtlSdrDevice
         }
 
         FrequencyCorrection = ppm;
-        return failed ? failure : 0;
+        return failed ? LoseFrequency(failure) : 0;
     }
 
     public int GetFreqCorrection() =>
         Enter(nameof(GetFreqCorrection), out int failure) ? failure : FrequencyCorrection;
 
-    public int SetTunerBandwidth(uint bw) =>
-        Enter(nameof(SetTunerBandwidth), out int failure, bw) ? failure : 0;
+    public int SetTunerBandwidth(uint bw)
+    {
+        if (!Enter(nameof(SetTunerBandwidth), out int failure, bw))
+        {
+            return 0;
+        }
+
+        // On the R82xx tuners a bandwidth change ends by re-tuning, so a failure loses the
+        // frequency; on the others it does not re-tune.
+        return IsR82xx ? LoseFrequency(failure) : failure;
+    }
 
     public TunerTypes GetTunerType()
     {
@@ -472,13 +515,11 @@ internal sealed class FakeRtlSdrDevice
 
     public int SetDirectSampling(int on)
     {
-        if (Enter(nameof(SetDirectSampling), out int failure, on))
-        {
-            return failure;
-        }
+        // The mode is stored whether or not the re-tune that follows succeeds.
+        bool failed = Enter(nameof(SetDirectSampling), out int failure, on);
 
         DirectSampling = on;
-        return 0;
+        return failed ? LoseFrequency(failure) : 0;
     }
 
     public int GetDirectSampling() =>
@@ -486,14 +527,11 @@ internal sealed class FakeRtlSdrDevice
 
     public int SetOffsetTuning(int on)
     {
-        if (Enter(nameof(SetOffsetTuning), out int failure, on))
-        {
-            return failure;
-        }
+        bool failed = Enter(nameof(SetOffsetTuning), out int failure, on);
 
         // The device refuses offset tuning on the R82xx tuners, and while direct sampling is
         // on, in that order.
-        if (TunerType is TunerTypes.R820T or TunerTypes.R828D)
+        if (IsR82xx)
         {
             return -2;
         }
@@ -503,8 +541,9 @@ internal sealed class FakeRtlSdrDevice
             return -3;
         }
 
+        // Stored before the steps that can fail, the last of which re-tunes.
         OffsetTuning = on;
-        return 0;
+        return failed ? LoseFrequency(failure) : 0;
     }
 
     public int GetOffsetTuning() => Enter(nameof(GetOffsetTuning), out int failure) ? failure : OffsetTuning;
@@ -517,6 +556,14 @@ internal sealed class FakeRtlSdrDevice
         bool failed = Enter(nameof(SetSampleRate), out int failure, rate);
 
         SampleRate = rate;
+
+        // On the R82xx tuners the device re-applies the bandwidth, which re-tunes, and ignores
+        // whether that worked: the frequency can be lost while the call reports success.
+        if (SampleRateRetuneFails && IsR82xx)
+        {
+            CenterFrequency = 0;
+        }
+
         return failed ? failure : 0;
     }
 
@@ -640,7 +687,7 @@ internal sealed class FakeRtlSdrDevice
         // has been started but is not running yet.
         lock (_sync)
         {
-            if (!_readingActive)
+            if (!_readingActive || _cancelRequested)
             {
                 return -2;
             }
