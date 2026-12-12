@@ -59,7 +59,11 @@ while [[ $# -gt 0 ]]; do
             echo "cannot detect the fault and a clean result from the others means nothing."
             echo
             echo "Stops at the first unhealthy check, since every run after it would measure"
-            echo "a device that is not delivering. Exits 3 when it stopped early, 0 otherwise."
+            echo "a device that is not delivering."
+            echo
+            echo "Exit codes: 0 ran to the end (read the summary for each build's result),"
+            echo "1 the device was not delivering at the start, 2 bad usage or a library that"
+            echo "could not be loaded, 3 stopped early at an unhealthy check."
             exit 0
             ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;

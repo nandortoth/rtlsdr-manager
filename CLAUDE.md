@@ -168,10 +168,12 @@ sessions all its crashes came in the first round, and the following 4,600 cycles
 with nothing changed in the device or the code. Compare builds within the same rounds, and run
 enough cycles for the control to fail several times before reading anything into the others.
 
-**A bad `RTLSDR_LIBRARY_PATH` fails loudly, since 0.9.0.** If the path does not exist, or is
-not a loadable library, the first native call throws `DllNotFoundException` naming the path and
-the reason. Every hardware tool reports that as `NO LIBRARY` and exits `5` before touching a
-device, and the scripts stop with exit `2` and point at the path instead of the dongle. The
+**A bad `RTLSDR_LIBRARY_PATH` fails loudly, since 0.9.0.** If the path does not exist, does
+not load, or loads but is not librtlsdr, the first use of `RtlSdrDeviceManager.Instance` throws
+`DllNotFoundException` naming the path and the reason; a relative path is resolved against the
+current directory first. Every hardware tool reports it before touching a device and exits `5`
+(`HwHealth` and `HwStress` label it `NO LIBRARY`). The scripts stop with exit `2` and point at
+the library rather than the dongle; the release gate reports it as a failed hardware step. The
 code is deliberately not 134: unhandled, the exception would exit with the same code as the
 native use-after-free, and the gate and `HwStress` would report it as that crash. Before
 0.9.0 resolution fell through to the installed copy without a word: a missing file and a text
@@ -374,7 +376,7 @@ These apply to code comments, XML documentation, commit messages, `CHANGELOG.md`
 
 Always use American English spelling: *behavior*, *synchronization*, *initialize*,
 *recognize*, *optimize*, *canceled*, *center*, *analyze*, *license* (noun and verb).
-Not *behavior*, *synchronization*, *initialize*, *center*, *licence*.
+Not *behaviour*, *synchronisation*, *initialise*, *centre*, *licence*.
 
 ### Punctuation between connected clauses
 

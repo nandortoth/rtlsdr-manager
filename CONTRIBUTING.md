@@ -575,9 +575,10 @@ Include in your PR description:
 
 > **Note:** Publishing to [NuGet.org](https://www.nuget.org/packages/RtlSdrManager) is a maintainer task and requires a NuGet API key with push rights for the `RtlSdrManager` package.
 
-Before any of this, run the release gate with a dongle attached. It checks the version, both
-build configurations, the tests, the vendored patches and the hardware harness, and it refuses
-to report success if a step was skipped:
+Before any of this, run the release gate with a dongle attached. It checks the version, that
+nothing outside the native adapters calls the native library, both build configurations, the
+tests (printing line coverage per file, as information rather than a threshold), the vendored
+patches and the hardware harness, and it refuses to report success if a step was skipped:
 
 ```bash
 tools/test-release.sh

@@ -72,8 +72,9 @@ brew install librtlsdr
 
 **Using a specific build:** set `RTLSDR_LIBRARY_PATH` to the full path of a `librtlsdr` file to
 load that one instead of the installed library. If the variable is set but the file is missing
-or cannot be loaded, the first call into the device fails with a `DllNotFoundException` that
-names the path and the reason; it does not fall back to the installed library.
+cannot be loaded, or is not `librtlsdr`, the first use of `RtlSdrDeviceManager.Instance` fails
+with a `DllNotFoundException` that names the path and the reason; it does not fall back to the
+installed library. A relative path is resolved against the current directory.
 
 ```bash
 RTLSDR_LIBRARY_PATH=/opt/rtl-sdr/lib/librtlsdr.dylib dotnet run

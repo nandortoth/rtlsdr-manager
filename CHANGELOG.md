@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0] - UNRELEASED
 
+### Upgrading from 0.8.x
+Most code needs no change. Four changes alter behavior without a compile error, so check for
+these patterns:
+- **Disposing a device and then closing it by name.** Disposing now removes the device from
+  `RtlSdrDeviceManager`, so a following `CloseManagedDevice` for it throws `ArgumentException`.
+  Close a device one way or the other, not both. If you look a disposed device up by name
+  afterward, for example to read `AsyncReadException`, keep your own reference to it instead
+- **Catching `RtlSdrLibraryExecutionException` around the KerberosSDR members.** Usage mistakes
+  with `KerberosSDRMode`, `FrequencyDitheringMode` and `SetGPIO` now throw
+  `InvalidOperationException` or `ArgumentOutOfRangeException`. A device that rejects a request
+  still throws `RtlSdrLibraryExecutionException`
+- **Reading `TunerBandwidth` right after switching to manual mode.** It now throws
+  `InvalidOperationException` until a bandwidth has been set, instead of reporting 0 Hz
+- **Setting `RTLSDR_LIBRARY_PATH`.** A path that does not exist, does not load, or is not
+  librtlsdr now makes the first use of `RtlSdrDeviceManager.Instance` throw
+  `DllNotFoundException`, instead of quietly using the installed library. Correct it or unset it
+
+One fix can surface in code that relied on the old behavior: reading `TunerGain` after a
+rejected write now throws `InvalidOperationException` instead of returning 0.0 dB.
+
 ### Changed
 - **BREAKING**: disposing a device opened through `RtlSdrDeviceManager` now removes it from
   the manager, and its friendly name can be used again. Before, the disposed device stayed
@@ -30,8 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not change the device's bandwidth. Selecting manual mode while already in it keeps the
   bandwidth that was set
 - **BREAKING**: when `RTLSDR_LIBRARY_PATH` is set but names a file that does not exist or
-  cannot be loaded, the first call into the device now throws `DllNotFoundException` naming the
-  path and the reason. It used to fall back to the installed library without a word, so a
+  cannot be loaded, the first use of `RtlSdrDeviceManager.Instance` now throws
+  `DllNotFoundException` naming the path and the reason. It used to fall back to the installed library without a word, so a
   mistyped path quietly ran a different library than the one intended. A relative path is
   resolved against the current directory, and a file that loads but is not librtlsdr is
   refused as well. An empty or blank value still counts as unset. The variable is now
@@ -41,10 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Those locations and their order are unchanged
 - The release gate checks that nothing outside the native adapters calls the native library,
   and reports line coverage per file after the unit tests, as information rather than a
-  threshold. The hardware tools report a native library that cannot be loaded as `NO LIBRARY`
-  with exit code 5, and the scripts stop on it with advice about the path; before, the tools
-  died with the exit code of a native crash, and the gate and `HwStress` reported a mistyped
-  library path as the use-after-free. Contributor tooling only; nothing changes for consumers
+  threshold. The hardware tools report a native library that cannot be loaded, or a file that
+  is not librtlsdr, with exit code 5 rather than dying with the exit code of a native crash,
+  which the gate and `HwStress` would read as the native use-after-free; the scripts stop on it
+  with advice about the library rather than the dongle. Contributor tooling only; nothing
+  changes for consumers
 - Every call into the native library now goes through an internal interface, so the unit tests
   can substitute a fake device and cover the device and manager logic without hardware. The
   production implementation forwards each call unchanged, with the same arguments, order and

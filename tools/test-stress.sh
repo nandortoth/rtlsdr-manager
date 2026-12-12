@@ -75,6 +75,10 @@ elif [[ $STATUS -eq 3 ]]; then
     echo "        If the health check above is UNHEALTHY the device wore out; replug and rerun."
     echo "        If it is HEALTHY the build itself stopped streaming. Confirm with"
     echo "        test-compare.sh, whose health checks read through a separate library."
+elif [[ $STATUS -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
+    echo "  FAIL  the native library could not be loaded; the run line above says why"
+elif [[ $STATUS -eq 2 ]]; then
+    echo "  FAIL  HwStress refused the options it was given"
 else
     echo "  FAIL  at least one run crashed or stalled"
 fi

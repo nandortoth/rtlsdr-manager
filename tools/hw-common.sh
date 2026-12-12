@@ -40,12 +40,12 @@ hw_tool() {
     dotnet run --project "$HW_ROOT/tools/$name" --no-build -- "$@"
 }
 
-# Report device health, printing the verdict with a label.
-# Returns whatever HwHealth returned, so callers can decide what a failure means.
 # The exit code every hardware tool uses when the native library could not be loaded. It
 # must match LibraryAccess.ExitLibraryUnavailable in tools/HwCommon.
 HW_EXIT_LIBRARY_UNAVAILABLE=5
 
+# Report device health, printing the verdict with a label.
+# Returns whatever HwHealth returned, so callers can decide what a failure means.
 hw_health() {
     local label="$1"
     local seconds="${2:-3}"
@@ -87,7 +87,8 @@ hw_require_healthy() {
     # path, not the dongle, and advice to replug would send the operator the wrong way.
     if [[ $status -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
         echo "The native library could not be loaded, so no device was reached. The line"
-        echo "above says why; check the path given with --library."
+        echo "above says why. Check the path given with --library or set in"
+        echo "RTLSDR_LIBRARY_PATH, or, if neither is set, that librtlsdr is installed."
         exit 2
     fi
 

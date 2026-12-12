@@ -83,8 +83,21 @@ while [[ $TOTAL -lt $MAX_CYCLES ]]; do
         exit 2
     fi
 
-    if hw_health "cycles=$TOTAL"; then
+    health_status=0
+    hw_health "cycles=$TOTAL" || health_status=$?
+
+    if [[ $health_status -eq 0 ]]; then
         continue
+    fi
+
+    # Only an unhealthy verdict is the degradation this looks for. No device (2) or a
+    # library that would not load (5) means the probe measured nothing, and calling that a
+    # detection would report a pass for the wrong reason.
+    if [[ $health_status -ne 1 ]]; then
+        echo
+        echo "The probe could not measure the device (exit $health_status: 2 means no device"
+        echo "was attached, 5 that the native library could not be loaded). Stopping."
+        exit 2
     fi
 
     FLIPPED=1

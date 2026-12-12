@@ -122,7 +122,9 @@ build_clean() {
 # left out, because its coverage says nothing about this library's own logic.
 report_coverage() {
     local report
-    report="$(find "$WORKDIR/coverage" -name '*.cobertura.xml' | head -1)"
+    # Guarded: under pipefail a find that fails, because the collector wrote nothing, would
+    # otherwise end the whole gate here, silently, straight after the tests passed.
+    report="$(find "$WORKDIR/coverage" -name '*.cobertura.xml' 2> /dev/null | head -1 || true)"
 
     if [[ -z "$report" ]]; then
         echo "  NOTE  no coverage report was produced"
