@@ -11,6 +11,7 @@ A user has a KerberosSDR (4 coherent RTL-SDR receivers) and wants to perform dir
 ## Prerequisites
 
 - KerberosSDR hardware (4 synchronized RTL-SDR receivers)
+- The modified RTL-SDR library for KerberosSDR, for frequency dithering and GPIO control
 - Understanding of coherent reception requirements
 - Appropriate antenna array setup
 
@@ -166,6 +167,9 @@ void ProcessCoherentSamples(List<IQData>[] channels)
 ## Notes
 
 - KerberosSDR mode ensures clock synchronization between channels.
+- **Enable `KerberosSDRMode` first.** `FrequencyDitheringMode` and `SetGPIO` work only with it enabled and on an R820T tuner; otherwise they throw `InvalidOperationException` before the device is asked. Since 0.9.0; they used to throw `RtlSdrLibraryExecutionException`.
+- KerberosSDR mode can't be disabled once it is enabled: setting it back to `Disabled` throws `InvalidOperationException`.
+- `FrequencyDitheringMode` takes `Enabled` or `Disabled`, and `SetGPIO` a pin from 0 to 7; anything else throws `ArgumentOutOfRangeException`.
 - All channels must use identical configuration (frequency, sample rate, gain).
 - Frequency dithering slightly varies the center frequency to reduce the DC spike.
 - GPIO control can be used for antenna switching or bias tee control.

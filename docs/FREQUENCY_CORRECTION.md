@@ -151,6 +151,8 @@ Console.WriteLine($"Tuner Crystal Frequency: {crystal.TunerFrequency.Hz} Hz");
 ## Notes
 
 - PPM correction is device-specific and should be saved per device.
+- **Setting the correction re-tunes the device.** It re-applies the current center frequency, so if the device rejects the correction, the frequency is lost with it: reading `CenterFrequency` then throws `InvalidOperationException` until you set it again (since 0.9.0).
+- **Setting the value the device just rejected again throws.** The device answers "unchanged" for a value it believes it already holds, so the attempt would otherwise report success without applying anything. Set a different value first, then the one wanted.
 - Temperature changes affect crystal frequency.
 - Inexpensive RTL-SDR devices may have larger PPM offsets.
 - Calibration improves with device warm-up time.

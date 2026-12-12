@@ -20,6 +20,7 @@ A user wants to receive shortwave radio, amateur radio, or other HF signals dire
 
 ```csharp
 using RtlSdrManager;
+using RtlSdrManager.Exceptions;
 using RtlSdrManager.Modes;
 
 var manager = RtlSdrDeviceManager.Instance;
@@ -57,12 +58,26 @@ incidental: ending an asynchronous reading can terminate the process, so a sweep
 restarts around each mode change reaches a defect that a single continuous reading never does.
 See [Known Limitations](../README.md#known-limitations).
 
+Turning direct sampling off re-applies the current frequency to the tuner. Here that is
+14.2 MHz, below what the tuner can reach, so the device refuses it and the setter throws. The
+mode has changed all the same, and the frequency can't be set first, because 145 MHz is beyond
+the ADC's reach. So expect the exception, then set a frequency the tuner supports:
+
 ```csharp
 // Disable direct sampling to return to normal tuner mode
-manager["hf-receiver"].DirectSamplingMode = DirectSamplingModes.Disabled;
+try
+{
+    manager["hf-receiver"].DirectSamplingMode = DirectSamplingModes.Disabled;
+}
+catch (RtlSdrLibraryExecutionException)
+{
+    // Expected: the mode did change; only re-applying the HF frequency to the tuner failed.
+}
+
 Console.WriteLine("Direct sampling disabled - using normal tuner");
 
-// Now can tune VHF/UHF frequencies normally
+// Now can tune VHF/UHF frequencies normally. Until this is set, reading CenterFrequency
+// throws, since the device no longer holds a known frequency.
 manager["hf-receiver"].CenterFrequency = Frequency.FromMHz(145); // 2m band
 ```
 
@@ -131,6 +146,8 @@ manager.CloseManagedDevice("hf-receiver");
 - Direct sampling bypasses the tuner chip entirely.
 - **Enable direct sampling before setting the center frequency.** Switching mode re-applies the current frequency through the path being entered, and a VHF or UHF frequency is meaningless to the ADC. Turning direct sampling on therefore resets the center frequency to 0 Hz whenever the previous one is out of the ADC's reach.
 - Turning direct sampling back off re-applies the current frequency to the tuner, which fails if it is an HF frequency only the ADC could reach. The mode still changes; set a frequency the tuner supports afterwards.
+- **After a mode change the device rejects, the center frequency is unknown.** The device resets it while trying to re-apply it, so reading `CenterFrequency` throws `InvalidOperationException` until you set it again (since 0.9.0).
+- `OffsetTuningMode` can't be changed while direct sampling is on: disable `DirectSamplingMode` first. Trying throws `InvalidOperationException` before the device is asked, since the device always refuses it.
 - **Change mode and frequency while the reading runs; do not stop and restart around them.** Ending an asynchronous reading can terminate the process, because the native library releases its transfer buffers before every canceled transfer has finished reporting. One reading per process, retuned as needed, avoids it entirely. `ReadSamples()` is unaffected. See [Known Limitations](../README.md#known-limitations).
 - I-ADC and Q-ADC inputs may have different performance characteristics depending on the device.
 - Sample rate and gain settings still apply.

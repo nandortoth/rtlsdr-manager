@@ -93,6 +93,7 @@ manager.CloseManagedDevice("my-device");
 ## Notes
 
 - Gain values are in dB (e.g., 29.6 dB); `SupportedTunerGains` lists the exact values the tuner accepts, and setting an unsupported value throws.
+- **Select `TunerGainModes.Manual` first, then set the gain.** Selecting manual mode makes the R820T and R828D change their gain, so since 0.9.0 the library forgets the last gain set: reading `TunerGain` throws `InvalidOperationException` until a gain is set again. A gain the device rejects is forgotten the same way.
 - Too high a gain can cause saturation and distortion.
 - Too low a gain reduces sensitivity to weak signals.
 - Optimal gain depends on signal strength and interference levels.

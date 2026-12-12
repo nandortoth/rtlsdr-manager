@@ -132,6 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Setting `FrequencyDitheringMode` without KerberosSDR mode on a device whose tuner is not
   recognized reported the unrecognized tuner instead of the missing KerberosSDR mode, because
   composing the message read the tuner type
+- The direct sampling guide switched back to the tuner in a way that throws on real hardware:
+  turning direct sampling off re-applies the current HF frequency, which the tuner refuses. The
+  example now expects that and then sets a frequency the tuner supports. The direct sampling,
+  frequency correction, manual gain and KerberosSDR guides also describe the 0.9.0 behavior they
+  are affected by
 
 ## [0.8.2] - 2026-10-10
 
