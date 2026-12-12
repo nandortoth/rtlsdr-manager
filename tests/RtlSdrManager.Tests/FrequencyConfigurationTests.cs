@@ -141,7 +141,22 @@ public class FrequencyConfigurationTests
 
         Assert.Throws<RtlSdrLibraryExecutionException>(() => device.CenterFrequency = Frequency.FromMHz(200));
 
-        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+        var exception = Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+        TestDevices.AssertMessageContains(exception, "rejected the last change to the center frequency",
+            "Set CenterFrequency again.");
+    }
+
+    [Fact]
+    public void CenterFrequency_AcceptedAfterARejection_ReadsBackAgain()
+    {
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        fake.Fail(SetCenterFreq, -1);
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.CenterFrequency = Frequency.FromMHz(200));
+        fake.Succeed(SetCenterFreq);
+
+        device.CenterFrequency = Frequency.FromMHz(100);
+
+        Assert.Equal(Frequency.FromMHz(100), device.CenterFrequency);
     }
 
     #endregion
@@ -200,6 +215,21 @@ public class FrequencyConfigurationTests
 
         Assert.Equal(0, fake.CountOf(nameof(FakeRtlSdrDevice.GetTunerType)));
         Assert.Equal(7_100_000u, fake.CenterFrequency);
+    }
+
+    [Fact]
+    public void CenterFrequency_WithDirectSampling_AfterARejection_IsNotReadAsZero()
+    {
+        // The device resets its frequency to 0 when a tune fails, and with direct sampling on
+        // 0 Hz is a valid reading, so the getter used to report it as the frequency in use.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.DirectSampling = 1);
+        device.CenterFrequency = Frequency.FromMHz(7.1);
+        fake.Fail(SetCenterFreq, -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.CenterFrequency = Frequency.FromMHz(7.2));
+
+        Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
     }
 
     [Fact]
@@ -333,6 +363,25 @@ public class FrequencyConfigurationTests
     }
 
     [Fact]
+    public void SampleRate_AfterARejection_CannotBeRead_UntilSetAgain()
+    {
+        // The device stores a rate before the writes that can fail, so it used to report a
+        // rate it was not using.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.SampleRate = Frequency.FromMHz(2.048);
+        fake.Fail(nameof(FakeRtlSdrDevice.SetSampleRate), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.SampleRate = Frequency.FromMHz(2.4));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => device.SampleRate);
+        TestDevices.AssertMessageContains(exception, "rejected the last sample rate", "Set SampleRate again.");
+
+        fake.Succeed(nameof(FakeRtlSdrDevice.SetSampleRate));
+        device.SampleRate = Frequency.FromMHz(2.4);
+        Assert.Equal(Frequency.FromMHz(2.4), device.SampleRate);
+    }
+
+    [Fact]
     public void SampleRate_RejectedByTheDevice_Throws()
     {
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
@@ -369,6 +418,38 @@ public class FrequencyConfigurationTests
         device.FrequencyCorrection = 52;
 
         Assert.Equal(2, fake.CountOf(nameof(FakeRtlSdrDevice.SetFreqCorrection)));
+    }
+
+    [Fact]
+    public void FrequencyCorrection_AfterARejection_CannotBeRead()
+    {
+        // The device stores the value before the steps that can fail, so it used to report the
+        // rejected value as the correction in effect.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        fake.Fail(nameof(FakeRtlSdrDevice.SetFreqCorrection), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.FrequencyCorrection = 10);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => device.FrequencyCorrection);
+        TestDevices.AssertMessageContains(exception, "rejected the last frequency correction");
+    }
+
+    [Fact]
+    public void FrequencyCorrection_RetryingTheRejectedValue_Throws_UntilAnotherIsSetFirst()
+    {
+        // The device answers "unchanged" for the value it holds, so a retry used to report
+        // success without the correction ever being applied.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        fake.Fail(nameof(FakeRtlSdrDevice.SetFreqCorrection), -1);
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.FrequencyCorrection = 10);
+        fake.Succeed(nameof(FakeRtlSdrDevice.SetFreqCorrection));
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(() => device.FrequencyCorrection = 10);
+        TestDevices.AssertMessageContains(exception, "Set a different value first");
+
+        device.FrequencyCorrection = 11;
+        device.FrequencyCorrection = 10;
+        Assert.Equal(10, device.FrequencyCorrection);
     }
 
     [Fact]

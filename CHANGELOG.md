@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to report 0 Hz, which was not what the device was using: switching to manual mode does
   not change the device's bandwidth. Selecting manual mode while already in it keeps the
   bandwidth that was set
+- **BREAKING**: enabling `OffsetTuningMode` on an R820T or R828D tuner, or while direct
+  sampling is active, throws `InvalidOperationException` before the device is asked. The device
+  always refuses both, which used to surface as `RtlSdrLibraryExecutionException` with a bare
+  error code. Disabling it on those tuners, where it is never on, now does nothing instead of
+  throwing
 - **BREAKING**: when `RTLSDR_LIBRARY_PATH` is set but names a file that does not exist or
   cannot be loaded, the first use of `RtlSdrDeviceManager.Instance` now throws
   `DllNotFoundException` naming the path and the reason. It used to fall back to the installed library without a word, so a
@@ -65,9 +70,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignores a stop until its reading is actually running, so a stop that arrived first was lost.
   `StopReadSamplesAsync` then waited its full timeout and threw, and `Dispose` left the device
   open and streaming. The stop is now repeated until the reading ends
-- After a rejected `TunerGain` write, reading `TunerGain` returned 0.0 dB, because the device
-  discards its gain when it rejects a new one. It now throws `InvalidOperationException` until a
-  gain is set successfully, as it does before the first one
+- After the device rejected a write, several properties reported a value it was not using:
+  `TunerGain` read 0.0 dB, `SampleRate` the rejected rate, `CenterFrequency` 0 Hz while direct
+  sampling was active, and `FrequencyCorrection` the rejected correction. Each now throws
+  `InvalidOperationException` until a write succeeds. A failed `DirectSamplingMode` switch, which
+  re-applies the frequency, counts as a rejected `CenterFrequency` write
+- Setting a `FrequencyCorrection` the device had just rejected reported success without applying
+  anything, because the device answers "unchanged" for the value it holds. It now throws,
+  explaining to set a different value first
 - Disposing the same device from two threads at once, for example directly while
   `CloseManagedDevice` closes it, could record a spurious `AsyncReadException` or throw. Only
   the first disposal now does the work; the other returns immediately
@@ -726,11 +736,21 @@ exception or a call that now throws.
    `RtlSdrDeviceManager.Instance` throws `DllNotFoundException`. Previously the installed library
    was used without a word. Correct the path or unset the variable.
 
+5. **Offset tuning where it cannot work is a usage error** (previously
+   `RtlSdrLibraryExecutionException` with error code -2 or -3). Enabling `OffsetTuningMode` on
+   an R820T or R828D tuner, or while direct sampling is active, throws
+   `InvalidOperationException`. Disabling it on those tuners now does nothing, since it is never
+   on there, instead of throwing.
+
 **Behavior changes to be aware of:**
 
-- **Reading `TunerGain` after a rejected write throws `InvalidOperationException`**, as it does
-  before the first gain is set. It used to return 0.0 dB, because the device discards its gain
-  when it rejects a new one.
+- **After the device rejects a write, reading the value throws `InvalidOperationException`**
+  until a write succeeds. This covers `TunerGain`, `SampleRate`, `CenterFrequency` and
+  `FrequencyCorrection`, which used to report a value the device was not using: 0.0 dB, the
+  rejected rate, 0 Hz while direct sampling is active, and the rejected correction.
+- **Setting a `FrequencyCorrection` the device rejected last time throws**, because the device
+  does not apply a value it believes it already holds. It used to report success without
+  applying anything. Set a different value first, then the one wanted.
 - **Exactly `MaxAsyncBufferSize` samples now fit** in the asynchronous buffer; an overrun is
   declared only beyond it. Before, the buffer could never hold its stated maximum.
 - **Stopping a reading immediately after starting it works.** It could previously time out and,

@@ -62,6 +62,9 @@
             - If RTLSDR_LIBRARY_PATH names a file that does not exist, does not load, or is
               not librtlsdr, the first use of RtlSdrDeviceManager.Instance throws
               DllNotFoundException instead of quietly using the installed library.
+            - Enabling OffsetTuningMode on an R820T or R828D tuner, or while direct sampling
+              is active, throws InvalidOperationException instead of a device failure.
+              Disabling it on those tuners now does nothing.
 
             CHANGED:
             - RtlSdrDeviceManager can be used from several threads: devices can be opened,
@@ -71,8 +74,10 @@
             - Stopping an asynchronous reading immediately after starting it could time out,
               and Dispose then left the device open and streaming.
             - FrequencyDitheringMode always read back as NotSet.
-            - Reading TunerGain after a rejected write returned 0.0 dB; it now throws until a
-              gain is set successfully.
+            - After a rejected write, TunerGain, SampleRate, CenterFrequency (with direct
+              sampling) and FrequencyCorrection reported values the device was not using;
+              they now throw until a write succeeds. Retrying a rejected FrequencyCorrection
+              reported success without applying it; it now throws.
             - A device whose initial configuration failed was left open, and the error named
               device index 0 whichever device it was.
             - The asynchronous buffer declared an overrun one step early, so it could never

@@ -127,6 +127,24 @@ public class DirectSamplingTests
             "The mode was changed", "Set a frequency the tuner supports.");
     }
 
+    [Fact]
+    public void ASwitchRejectedByTheDevice_LeavesTheCenterFrequencyUnknown()
+    {
+        // Switching re-applies the frequency, and a failed attempt resets it on the device.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f =>
+            {
+                f.DirectSampling = 1;
+                f.CenterFrequency = 7_100_000;
+            });
+        fake.Fail(nameof(FakeRtlSdrDevice.SetDirectSampling), -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.DirectSamplingMode = DirectSamplingModes.Disabled);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => device.CenterFrequency);
+        TestDevices.AssertMessageContains(exception, "rejected the last change to the center frequency");
+    }
+
     private static int IndexOf(IReadOnlyList<string> calls, string call)
     {
         for (int i = 0; i < calls.Count; i++)

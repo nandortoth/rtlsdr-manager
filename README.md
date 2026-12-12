@@ -44,7 +44,7 @@ Install-Package RtlSdrManager
 <PackageReference Include="RtlSdrManager" Version="0.9.0" />
 ```
 
-**Upgrading from 0.8.x?** Four breaking changes are not caught by the compiler. Read
+**Upgrading from 0.8.x?** Five breaking changes are not caught by the compiler. Read
 [Upgrading to 0.9.0 from 0.8.x](https://github.com/nandortoth/rtlsdr-manager/blob/master/CHANGELOG.md#upgrading-to-090-from-08x)
 before updating.
 

@@ -122,6 +122,30 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     private int? _lastSetTunerGain;
 
     /// <summary>
+    /// True when the device rejected the last write that set the center frequency, until one
+    /// succeeds. rtlsdr_set_center_freq resets its stored frequency to 0 when it fails, which
+    /// reads as a valid 0 Hz while direct sampling is active, so the getter checks this first.
+    /// Switching <see cref="DirectSamplingMode"/> re-applies the frequency, so a failed switch
+    /// sets it too.
+    /// </summary>
+    private bool _centerFrequencyRejected;
+
+    /// <summary>
+    /// True when the device rejected the last sample rate written, until one succeeds.
+    /// rtlsdr_set_sample_rate stores the rate before the register writes that can fail, so
+    /// after a failure it reports a rate it is not using.
+    /// </summary>
+    private bool _sampleRateRejected;
+
+    /// <summary>
+    /// The frequency correction the device rejected last, or null when the last write
+    /// succeeded. rtlsdr_set_freq_correction stores the value before the steps that can fail,
+    /// and answers -2 ("unchanged") when asked for the value it holds, so without this a retry
+    /// of the rejected value would report success without applying anything.
+    /// </summary>
+    private int? _rejectedFrequencyCorrection;
+
+    /// <summary>
     /// Private field to implement IDispose interface.
     /// </summary>
     /// <remarks>
@@ -394,13 +418,33 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// Set and get the center frequency of the device.
     /// The value must be in range which was defined on the page: http://osmocom.org/projects/sdr/wiki/rtl-sdr.
     /// </summary>
-    /// <exception cref="RtlSdrLibraryExecutionException"></exception>
+    /// <remarks>
+    /// After the device rejects a frequency, the frequency it is using is not known, so
+    /// reading this throws until a frequency is set successfully. The same applies after a
+    /// <see cref="DirectSamplingMode"/> switch fails, since switching re-applies the frequency.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when reading it before a frequency has
+    /// been set, or after the device rejected the last one.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when the frequency is outside what the
+    /// tuner, or with direct sampling the ADC, can reach.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the frequency.</exception>
     public Frequency CenterFrequency
     {
         get
         {
             // Get the value from the device.
             uint returnValue = _device.GetCenterFreq();
+
+            // Asked of the device first, so a disposed device still reports that. After a
+            // rejected write the device holds 0, which with direct sampling active would read
+            // as a real 0 Hz.
+            if (_centerFrequencyRejected)
+            {
+                throw new InvalidOperationException(
+                    "The device rejected the last change to the center frequency, so the " +
+                    "frequency it is using is not known. Set CenterFrequency again. " +
+                    $"Device index: {DeviceInfo.Index}.");
+            }
 
             // 0 Hz is a real frequency while direct sampling is active, and it is where the
             // device sits until something else is chosen. With the tuner in circuit no tuner
@@ -463,12 +507,15 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
                 {
+                    _centerFrequencyRejected = true;
                     throw new RtlSdrLibraryExecutionException(
                         "Problem happened during setting the center frequency of the device. " +
                         $"Error code: {returnValue}, device index: {DeviceInfo.Index}." +
                         DescribeTuningFailure(directSampling, value));
                 }
             });
+
+            _centerFrequencyRejected = false;
         }
     }
 
@@ -531,7 +578,8 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// The value read back is the rate the device settled on, which is the closest it can
     /// reach to the one requested rather than the request itself.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">Thrown when no sample rate has been set yet.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when reading it before a sample rate has
+    /// been set, or after the device rejected the last one.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the rate is outside the supported ranges.</exception>
     /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the rate.</exception>
     public Frequency SampleRate
@@ -540,6 +588,15 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         {
             // Get the value from the device.
             uint returnValue = _device.GetSampleRate();
+
+            // Asked of the device first, so a disposed device still reports that. After a
+            // rejected write the device reports the requested rate, which it is not using.
+            if (_sampleRateRejected)
+            {
+                throw new InvalidOperationException(
+                    "The device rejected the last sample rate, so the rate it is using is not " +
+                    $"known. Set SampleRate again. Device index: {DeviceInfo.Index}.");
+            }
 
             // The device holds no rate until one is written, and reports it as zero. No rate
             // in the supported ranges is zero, so this is unambiguous: it means nothing has
@@ -573,11 +630,14 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
                 {
+                    _sampleRateRejected = true;
                     throw new RtlSdrLibraryExecutionException(
                         "Problem happened during setting the sample rate of the device. " +
                         $"Error code: {returnValue}, device index: {DeviceInfo.Index}.");
                 }
             });
+
+            _sampleRateRejected = false;
         }
     }
 
@@ -872,7 +932,8 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             if (_lastSetTunerGain == null)
             {
                 throw new InvalidOperationException(
-                    "No tuner gain has been set yet, it is not possible to read the TunerGain property. " +
+                    "No tuner gain is known: none has been set yet, or the device rejected the " +
+                    "last one. It is not possible to read the TunerGain property. " +
                     $"Set TunerGain first. Device index: {DeviceInfo.Index}.");
             }
 
@@ -1000,8 +1061,17 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// <summary>
     /// Frequency correction value (in ppm) for the device.
     /// </summary>
-    /// <exception cref="ArgumentOutOfRangeException"></exception>
-    /// <exception cref="RtlSdrLibraryExecutionException"></exception>
+    /// <remarks>
+    /// Setting the value the device already uses succeeds without doing anything. After the
+    /// device rejects a value, the correction in effect is not known: reading this throws until
+    /// a value is set successfully, and setting the rejected value again throws as well, since
+    /// the device will not apply a value it believes it already holds. Set a different value
+    /// first, then the one wanted.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when reading it after the device rejected
+    /// the last value.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the value, or
+    /// when setting a value it rejected last time.</exception>
     public int FrequencyCorrection
     {
         get
@@ -1009,30 +1079,55 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Get the value from the device.
             int returnValue = _device.GetFreqCorrection();
 
+            // Asked of the device first, so a disposed device still reports that. After a
+            // rejected write the device reports the rejected value as if it were in effect.
+            if (_rejectedFrequencyCorrection != null)
+            {
+                throw new InvalidOperationException(
+                    "The device rejected the last frequency correction, so the correction in " +
+                    "effect is not known. Set FrequencyCorrection again. " +
+                    $"Device index: {DeviceInfo.Index}.");
+            }
+
             // Return the value.
             return returnValue;
         }
-        set =>
+        set
+        {
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
                 int returnValue = _device.SetFreqCorrection(value);
 
-                // If the returned value is -2, it means, that the value was same as previously.
-                // Hide this error.
+                // -2 means the device already holds this value. Normally that is success. But
+                // the device stores a value before the steps that can fail, so if it rejected
+                // this very value last time, -2 means "not retried" and nothing was applied.
                 if (returnValue == -2)
                 {
+                    if (_rejectedFrequencyCorrection == value)
+                    {
+                        throw new RtlSdrLibraryExecutionException(
+                            $"The device rejected a frequency correction of {value} ppm last time, " +
+                            "and does not apply a value it already holds, so it cannot be retried " +
+                            "directly. Set a different value first, then this one. " +
+                            $"Device index: {DeviceInfo.Index}.");
+                    }
+
                     returnValue = 0;
                 }
 
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
                 {
+                    _rejectedFrequencyCorrection = value;
                     throw new RtlSdrLibraryExecutionException(
                         "Problem happened during setting frequency correction of the device. " +
                         $"Error code: {returnValue}, device index: {DeviceInfo.Index}.");
                 }
             });
+
+            _rejectedFrequencyCorrection = null;
+        }
     }
 
     /// <summary>
@@ -1091,6 +1186,10 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                 // If we did not get 0, there is an error.
                 if (returnValue != 0)
                 {
+                    // Switching re-applies the center frequency, and a failed attempt resets
+                    // the device's stored frequency to 0: from here it is not known.
+                    _centerFrequencyRejected = true;
+
                     // Turning direct sampling off re-tunes the tuner to the current frequency,
                     // which fails when that frequency is one only the ADC could reach. The
                     // mode has already changed by then, so rather than implying the
@@ -1129,7 +1228,15 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// <summary>
     /// Offset tuning mode for zero-IF tuners.
     /// </summary>
-    /// <exception cref="RtlSdrLibraryExecutionException"></exception>
+    /// <remarks>
+    /// Offset tuning moves the receiver away from the DC spike that zero-IF tuners produce. The
+    /// R820T and R828D are low-IF tuners with no such spike, so it is not available on them:
+    /// enabling it there throws, and disabling it does nothing, since it is never on. It also
+    /// cannot be enabled while direct sampling is active, which bypasses the tuner.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when enabling it on an R820T or R828D
+    /// tuner, or while direct sampling is active.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the mode.</exception>
     public OffsetTuningModes OffsetTuningMode
     {
         get
@@ -1148,7 +1255,40 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
             // Return the value.
             return (OffsetTuningModes)returnValue;
         }
-        set =>
+        set
+        {
+            // Asked of the device directly rather than through TunerType, which throws for an
+            // unrecognized tuner: such a tuner is left to the device to decide, as before.
+            TunerTypes tuner = _device.GetTunerType();
+            bool lowIfTuner = tuner is TunerTypes.R820T or TunerTypes.R828D;
+
+            // Both refusals are known before asking, and the device would answer with a bare
+            // -2 or -3: usage errors, reported as such.
+            if (value == OffsetTuningModes.Enabled)
+            {
+                if (lowIfTuner)
+                {
+                    throw new InvalidOperationException(
+                        $"Offset tuning is not available on the {tuner} tuner: it is a low-IF " +
+                        "tuner, with no DC spike for offset tuning to avoid. " +
+                        $"Device index: {DeviceInfo.Index}.");
+                }
+
+                if (DirectSamplingMode != DirectSamplingModes.Disabled)
+                {
+                    throw new InvalidOperationException(
+                        "Offset tuning cannot be enabled while direct sampling is active, " +
+                        "because direct sampling bypasses the tuner. Disable DirectSamplingMode " +
+                        $"first. Device index: {DeviceInfo.Index}.");
+                }
+            }
+            else if (lowIfTuner)
+            {
+                // Never on for these tuners, so there is nothing to disable. The device would
+                // refuse the request all the same.
+                return;
+            }
+
             // Set the new value on the device.
             ExecuteWithSuppression(() =>
             {
@@ -1162,6 +1302,7 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                         $"Error code: {returnValue}, device index: {DeviceInfo.Index}.");
                 }
             });
+        }
     }
 
     /// <summary>
