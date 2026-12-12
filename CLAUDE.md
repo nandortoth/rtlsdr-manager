@@ -58,14 +58,21 @@ a type's visibility can introduce warnings that did not apply before: rules such
 only fire on externally visible members, so moving a helper into its own assembly can surface
 them where extracting it changed nothing else.
 
-The test suite requires **no RTL-SDR hardware and no `librtlsdr` installation** — it covers
-only hardware-independent components.
+The test suite requires **no RTL-SDR hardware and no `librtlsdr` installation**. Besides the
+value types and validation helpers, it covers the device and manager logic through a fake
+device in `tests/RtlSdrManager.Tests/Fakes/`: every setter and getter, every native error
+path, both reading modes, overruns, a stop that times out, and disposal. The fake runs the
+asynchronous callback on its own reading thread, as the native library does, and every wait
+in it is bounded, so a bug fails a test instead of hanging the run. **Test device logic
+against the fake first**; it reaches error paths that hardware cannot produce on demand.
 
-Anything touching a device is verified instead by `tools/HwVerify`, a console harness that
-opens device 0 and asserts the device-dependent behavior, printing `PASS`/`FAIL`/`SKIP` and
-exiting nonzero on any failure. **Run it with a dongle attached before cutting a release**,
-and extend it whenever a fix depends on hardware. Checks the attached hardware cannot prove
-report `SKIP` with the reason, so an incomplete run is never mistaken for a clean one.
+What only real hardware can show — that samples actually flow, the data path through the
+demodulator's counter, native timing and the cancel defect — is verified instead by
+`tools/HwVerify`, a console harness that opens device 0 and asserts the device-dependent
+behavior, printing `PASS`/`FAIL`/`SKIP` and exiting nonzero on any failure. **Run it with a
+dongle attached before cutting a release**, and extend it whenever a fix depends on hardware.
+Checks the attached hardware cannot prove report `SKIP` with the reason, so an incomplete run
+is never mistaken for a clean one.
 
 The harness restores what it changes: the tuner gain mode is captured on entry and put back
 on exit, and the bias tee is only written with `Disabled`, on pin 0 only, unless

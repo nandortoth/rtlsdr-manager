@@ -1,0 +1,146 @@
+// RTL-SDR Manager Library for .NET
+// Copyright (C) 2018-2026 Nandor Toth <dev@nandortoth.com>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see http://www.gnu.org/licenses.
+
+using RtlSdrManager.Exceptions;
+using RtlSdrManager.Hardware;
+using RtlSdrManager.Modes;
+using RtlSdrManager.Tests.Fakes;
+using Xunit;
+
+namespace RtlSdrManager.Tests;
+
+/// <summary>
+/// KerberosSDR mode and frequency dithering. The hardware harness cannot cover these, because
+/// they need the KerberosSDR fork of the native library, so these tests are their only check.
+/// </summary>
+public class KerberosTests
+{
+    private const string SetDithering = nameof(FakeRtlSdrDevice.SetDithering);
+
+    private static RtlSdrManagedDevice CreateKerberos(out FakeRtlSdrDevice fake)
+    {
+        RtlSdrManagedDevice device = TestDevices.Create(out fake);
+        device.KerberosSDRMode = KerberosSDRModes.Enabled;
+        return device;
+    }
+
+    #region KerberosSDR mode
+
+    [Fact]
+    public void KerberosMode_CanBeEnabled_WithoutTouchingTheDevice()
+    {
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+
+        device.KerberosSDRMode = KerberosSDRModes.Enabled;
+        device.KerberosSDRMode = KerberosSDRModes.Enabled;
+
+        Assert.Equal(KerberosSDRModes.Enabled, device.KerberosSDRMode);
+        Assert.Empty(fake.Calls);
+    }
+
+    [Fact]
+    public void KerberosMode_CannotBeDisabledOnceEnabled_CurrentExceptionType()
+    {
+        // Known inconsistency, to be changed in 0.9.0: a usage error reported as a device failure.
+        using RtlSdrManagedDevice device = CreateKerberos(out _);
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.KerberosSDRMode = KerberosSDRModes.Disabled);
+
+        TestDevices.AssertMessageContains(exception, "cannot be disabled once it is enabled");
+        Assert.Equal(KerberosSDRModes.Enabled, device.KerberosSDRMode);
+    }
+
+    #endregion
+
+    #region Frequency dithering
+
+    [Fact]
+    public void Dithering_WithoutKerberosMode_Throws_CurrentExceptionType()
+    {
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled);
+
+        TestDevices.AssertMessageContains(exception, "KerberosSDR mode is enabled", "KerberosSDRMode: Disabled");
+        Assert.Equal(0, fake.CountOf(SetDithering));
+    }
+
+    [Fact]
+    public void Dithering_OnATunerOtherThanTheR820T_Throws_CurrentExceptionType()
+    {
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.TunerType = TunerTypes.E4000);
+        device.KerberosSDRMode = KerberosSDRModes.Enabled;
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled);
+
+        TestDevices.AssertMessageContains(exception, "Tuner Type: E4000");
+        Assert.Equal(0, fake.CountOf(SetDithering));
+    }
+
+    [Fact]
+    public void Dithering_NotSet_IsRefused_CurrentExceptionType()
+    {
+        using RtlSdrManagedDevice device = CreateKerberos(out FakeRtlSdrDevice fake);
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.FrequencyDitheringMode = FrequencyDitheringModes.NotSet);
+
+        TestDevices.AssertMessageContains(exception, "NotSet value cannot be used");
+        Assert.Equal(0, fake.CountOf(SetDithering));
+    }
+
+    [Theory]
+    [InlineData(FrequencyDitheringModes.Disabled, "SetDithering(0)")]
+    [InlineData(FrequencyDitheringModes.Enabled, "SetDithering(1)")]
+    public void Dithering_IsWritten(FrequencyDitheringModes mode, string expectedCall)
+    {
+        using RtlSdrManagedDevice device = CreateKerberos(out FakeRtlSdrDevice fake);
+
+        device.FrequencyDitheringMode = mode;
+
+        Assert.Contains(expectedCall, fake.Calls);
+    }
+
+    [Fact]
+    public void Dithering_StillReadsNotSet_AfterBeingSet_CurrentBehavior()
+    {
+        // Known bug, to be fixed in 0.9.0: the setter writes the device but never stores the
+        // value, so the getter keeps reporting NotSet.
+        using RtlSdrManagedDevice device = CreateKerberos(out _);
+
+        device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled;
+
+        Assert.Equal(FrequencyDitheringModes.NotSet, device.FrequencyDitheringMode);
+    }
+
+    [Fact]
+    public void Dithering_RejectedByTheDevice_Throws()
+    {
+        using RtlSdrManagedDevice device = CreateKerberos(out FakeRtlSdrDevice fake);
+        fake.Fail(SetDithering, -1);
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.FrequencyDitheringMode = FrequencyDitheringModes.Enabled);
+
+        TestDevices.AssertMessageContains(exception, "frequency dithering", "Error code: -1, device index: 0.");
+    }
+
+    #endregion
+}

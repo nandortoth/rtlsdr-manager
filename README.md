@@ -411,10 +411,11 @@ dotnet pack --configuration Release
 ./build.sh
 ```
 
-The test suite covers only hardware-independent components, so it needs no dongle and no
-`librtlsdr` installation. Everything that depends on a device is checked by `tools/HwVerify`
-instead, which opens the first device, prints `PASS`/`FAIL`/`SKIP` per check, and exits
-nonzero if anything failed.
+The test suite needs no dongle and no `librtlsdr` installation. It covers the device and
+manager logic through a fake device, including the error paths a real device cannot be made
+to produce on demand. What only real hardware can show, such as samples actually arriving
+intact, is checked by `tools/HwVerify`, which opens the first device, prints
+`PASS`/`FAIL`/`SKIP` per check, and exits nonzero if anything failed.
 
 `tools/test-verify.sh` runs the harness between two device health checks, which is the
 recommended form: a dongle that has been heavily cycled stops sustaining a stream while still

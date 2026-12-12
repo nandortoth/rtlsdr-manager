@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   production implementation forwards each call unchanged, with the same arguments, order and
   return codes. Verified by the unit tests and by the hardware harness, whose 73 check outcomes
   are identical before and after. Nothing changes for consumers
+- The unit tests now cover the device and manager logic through that interface: a fake device
+  that records every call, injects error codes, and drives asynchronous readings buffer by
+  buffer on its own thread. 189 tests record how the library behaves today, including every
+  device error path, both reading modes, overruns, a stop that times out and disposal, and
+  coverage of the device class rises from about 5% to over 90%. Behaviors known to be wrong
+  are recorded as they are, named as current behavior, so that each fix shows as one test
+  changing. Contributor tooling only; nothing changes for consumers
 
 ## [0.8.2] - 2026-10-10
 

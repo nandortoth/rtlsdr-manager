@@ -82,13 +82,17 @@ dotnet test
 dotnet test --verbosity detailed
 ```
 
-The automated suite covers only hardware-independent components, so it needs no RTL-SDR
-device and no `librtlsdr` installation. It runs anywhere.
+The automated suite needs no RTL-SDR device and no `librtlsdr` installation, so it runs
+anywhere. It covers the device and manager logic through a fake device in
+`tests/RtlSdrManager.Tests/Fakes/`, which can inject an error code into any call, drive an
+asynchronous reading buffer by buffer, and simulate a reading that will not stop. When you
+change device behavior, add a test against the fake first.
 
 ### Hardware Verification
 
-Behavior that depends on a real device cannot be covered by the test suite. Three tools in
-`tools/` cover it instead, each answering a different question:
+Some behavior only a real device can show: that samples actually flow, that the data path is
+intact, and how the native library behaves under timing and wear. Three tools in `tools/`
+cover it, each answering a different question:
 
 | Tool | Question it answers |
 |------|---------------------|
