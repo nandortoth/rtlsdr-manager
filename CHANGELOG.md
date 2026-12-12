@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.0] - UNRELEASED
+## [0.9.0] - 2026-12-12
 
 ### Changed
 - **BREAKING**: disposing a device opened through `RtlSdrDeviceManager` now removes it from
@@ -647,6 +647,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Version | Date       | Key Changes |
 |---------|------------|-------------|
+| **0.9.0** | 2026-12-12 | Disposed devices leave the manager, usage errors reported as such, strict `RTLSDR_LIBRARY_PATH`, many fixes, device logic unit-tested (breaking) |
 | **0.8.2** | 2026-10-10 | Build-time dependency security update; stress tooling no longer passes cycles that received no samples (non-breaking) |
 | **0.8.1** | 2026-09-06 | Corrected async reading guidance, Trim and Native AOT support, worked examples for the 0.8.0 APIs (non-breaking) |
 | **0.8.0** | 2026-08-25 | Direct sampling usable, open by serial, tuner capability ranges, transfer buffer control (breaking) |
@@ -918,6 +919,7 @@ See [LICENSE.md](LICENSE.md) for details.
 
 ---
 
+[0.9.0]: https://github.com/nandortoth/rtlsdr-manager/releases/tag/v0.9.0
 [0.8.2]: https://github.com/nandortoth/rtlsdr-manager/releases/tag/v0.8.2
 [0.8.1]: https://github.com/nandortoth/rtlsdr-manager/releases/tag/v0.8.1
 [0.8.0]: https://github.com/nandortoth/rtlsdr-manager/releases/tag/v0.8.0

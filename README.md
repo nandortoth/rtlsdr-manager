@@ -41,7 +41,7 @@ dotnet add package RtlSdrManager
 Install-Package RtlSdrManager
 
 # PackageReference (in .csproj)
-<PackageReference Include="RtlSdrManager" Version="0.8.2" />
+<PackageReference Include="RtlSdrManager" Version="0.9.0" />
 ```
 
 **Upgrading from 0.8.x?** Four breaking changes are not caught by the compiler. Read

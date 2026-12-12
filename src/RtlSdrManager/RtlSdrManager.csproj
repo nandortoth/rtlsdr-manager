@@ -10,9 +10,9 @@
 
     <!-- Assembly Information -->
     <PropertyGroup>
-        <Version>0.8.2</Version>
-        <FileVersion>0.8.2.0</FileVersion>
-        <AssemblyVersion>0.8.2.0</AssemblyVersion>
+        <Version>0.9.0</Version>
+        <FileVersion>0.9.0.0</FileVersion>
+        <AssemblyVersion>0.9.0.0</AssemblyVersion>
         <Authors>Nandor Toth</Authors>
         <Company>Nandor Toth</Company>
         <Product>RTL-SDR Manager Library for .NET</Product>
@@ -46,18 +46,43 @@
     <!-- Release Notes -->
     <PropertyGroup>
         <PackageReleaseNotes>
-            v0.8.2 (2026-10-10):
+            v0.9.0 (2026-12-12):
 
-            SECURITY:
-            - The source-linking package used while building is updated past a reported
-              vulnerability (CVE-2026-62900). It runs only at build time and is not shipped
-              in the package, so nothing changes for consumers.
+            BREAKING (none is caught by the compiler; see "Upgrading to 0.9.0 from 0.8.x"
+            in CHANGELOG.md):
+            - Disposing a device removes it from RtlSdrDeviceManager and frees its friendly
+              name, so closing it through the manager afterward throws ArgumentException.
+              Close a device one way or the other, not both.
+            - Usage mistakes with KerberosSDRMode, FrequencyDitheringMode and SetGPIO throw
+              InvalidOperationException or ArgumentOutOfRangeException instead of
+              RtlSdrLibraryExecutionException.
+            - Reading TunerBandwidth right after switching to manual mode throws
+              InvalidOperationException until a bandwidth has been set, instead of
+              returning 0 Hz.
+            - If RTLSDR_LIBRARY_PATH names a file that does not exist, does not load, or is
+              not librtlsdr, the first use of RtlSdrDeviceManager.Instance throws
+              DllNotFoundException instead of quietly using the installed library.
 
             CHANGED:
-            - The guidance on unplugging a device mid-reading is corrected. It promised an
-              error on every platform, but on macOS a disconnect may be reported as a canceled
-              transfer, and then the reading simply stops delivering samples. Watch for
-              samples to stop arriving if you must notice a lost device.
+            - RtlSdrDeviceManager can be used from several threads: devices can be opened,
+              looked up, enumerated, closed and disposed concurrently.
+
+            FIXED:
+            - Stopping an asynchronous reading immediately after starting it could time out,
+              and Dispose then left the device open and streaming.
+            - FrequencyDitheringMode always read back as NotSet.
+            - Reading TunerGain after a rejected write returned 0.0 dB; it now throws until a
+              gain is set successfully.
+            - A device whose initial configuration failed was left open, and the error named
+              device index 0 whichever device it was.
+            - The asynchronous buffer declared an overrun one step early, so it could never
+              hold MaxAsyncBufferSize samples.
+            - RtlSdrDeviceManager.Instance remembered a failed first access for the rest of
+              the process.
+            - Console output suppression could leak file descriptors, or leave console output
+              hidden for the rest of the process.
+            - Disposing the same device from two threads at once could record a spurious
+              error or throw.
 
             KNOWN LIMITATION:
             - Ending an asynchronous reading can terminate the process. The native library
