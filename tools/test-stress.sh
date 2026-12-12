@@ -40,8 +40,12 @@ while [[ $# -gt 0 ]]; do
             echo "test-stress.sh [--library PATH] [--pattern P] [--cycles N] [--runs M]"
             echo
             echo "Runs HwStress between two health checks. Patterns: restart (default),"
-            echo "reopen, openclose. Exits 1 if any run crashed or stalled, 3 if a run"
-            echo "was starved of samples with nothing worse, 0 otherwise."
+            echo "reopen, openclose."
+            echo
+            echo "Exit codes: 0 every run completed, every cycle with samples; 1 a run"
+            echo "crashed or stalled, or the device was absent or not delivering at the"
+            echo "start; 2 bad usage, a failed build or a library that could not be loaded;"
+            echo "3 a run was starved of samples with nothing worse."
             echo
             echo "A clean result only means something if the same command against a build"
             echo "known to be broken does crash; otherwise the test cannot detect the fault."
@@ -77,6 +81,8 @@ elif [[ $STATUS -eq 3 ]]; then
     echo "        test-compare.sh, whose health checks read through a separate library."
 elif [[ $STATUS -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
     echo "  FAIL  the native library could not be loaded; the run line above says why"
+    # Reported as 2, like every other script: a problem with the path, not the device.
+    STATUS=2
 elif [[ $STATUS -eq 2 ]]; then
     echo "  FAIL  HwStress refused the options it was given"
 else

@@ -29,7 +29,9 @@ namespace RtlSdrManager.Tests;
 /// </summary>
 public class LibResolverTests
 {
-    private const string Configured = "/builds/fixed.dylib";
+    // Absolute on every platform: the resolver resolves the configured path before using it,
+    // and on Windows a rooted path without a drive letter resolves to one on the current drive.
+    private static readonly string Configured = Path.GetFullPath("/builds/fixed.dylib");
 
     private static readonly IntPtr ConfiguredHandle = new(0x1001);
     private static readonly IntPtr DefaultHandle = new(0x2002);
@@ -61,7 +63,7 @@ public class LibResolverTests
 
         var exception = Assert.Throws<DllNotFoundException>(() => Resolve(loader, OSPlatform.OSX));
 
-        TestDevices.AssertMessageContains(exception, "RTLSDR_LIBRARY_PATH is set to '/builds/fixed.dylib'",
+        TestDevices.AssertMessageContains(exception, $"RTLSDR_LIBRARY_PATH is set to '{Configured}'",
             "there is no file there", "unset the variable");
         Assert.Empty(loader.LoadAttempts);
     }

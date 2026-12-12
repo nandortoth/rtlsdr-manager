@@ -49,7 +49,7 @@
             v0.9.0 (2026-12-12):
 
             BREAKING (none is caught by the compiler; see "Upgrading to 0.9.0 from 0.8.x"
-            in CHANGELOG.md):
+            at https://github.com/nandortoth/rtlsdr-manager/blob/master/CHANGELOG.md#upgrading-to-090-from-08x):
             - Disposing a device removes it from RtlSdrDeviceManager and frees its friendly
               name, so closing it through the manager afterward throws ArgumentException.
               Close a device one way or the other, not both.
@@ -110,7 +110,8 @@
               mid-reading. Observed on macOS and reported on Windows; a fix is proposed
               upstream.
 
-            See CHANGELOG.md for complete details and previous releases.
+            See https://github.com/nandortoth/rtlsdr-manager/blob/master/CHANGELOG.md for complete
+            details and previous releases.
         </PackageReleaseNotes>
     </PropertyGroup>
 

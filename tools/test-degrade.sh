@@ -95,8 +95,15 @@ while [[ $TOTAL -lt $MAX_CYCLES ]]; do
     # detection would report a pass for the wrong reason.
     if [[ $health_status -ne 1 ]]; then
         echo
-        echo "The probe could not measure the device (exit $health_status: 2 means no device"
-        echo "was attached, 5 that the native library could not be loaded). Stopping."
+        if [[ $health_status -eq 2 ]]; then
+            echo "The probe found no device attached, so nothing was measured. Stopping."
+        elif [[ $health_status -eq $HW_EXIT_LIBRARY_UNAVAILABLE ]]; then
+            echo "The native library could not be loaded, so nothing was measured; the line"
+            echo "above says why. Stopping."
+        else
+            echo "The probe failed without a verdict (exit $health_status), so nothing was"
+            echo "measured; its output above says why. Stopping."
+        fi
         exit 2
     fi
 

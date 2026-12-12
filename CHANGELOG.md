@@ -70,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that finds no running reading is refused, a rejected tune or gain is forgotten, offset
   tuning is refused on R82xx tuners). They cover every device error path, both reading modes,
   overruns, a stop that times out or arrives before the reading runs, and disposal, and the
-  suite grows from 141 to 380 tests; line coverage of the library rises from about 20% to over
+  suite grows from 141 to 420 tests; line coverage of the library rises from about 20% to over
   90%. Contributor tooling only; nothing changes for consumers
 
 ### Fixed

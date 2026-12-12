@@ -62,8 +62,11 @@ The test suite requires **no RTL-SDR hardware and no `librtlsdr` installation**.
 value types and validation helpers, it covers the device and manager logic through a fake
 device in `tests/RtlSdrManager.Tests/Fakes/`: every setter and getter, every native error
 path, both reading modes, overruns, a stop that times out, and disposal. The fake runs the
-asynchronous callback on its own reading thread, as the native library does, and every wait
-in it is bounded, so a bug fails a test instead of hanging the run. **Test device logic
+asynchronous callback on its own reading thread, as the native library does. Every wait the
+tests themselves make, in the fake and in the helpers, is bounded, so a bug in the code under
+test fails a test instead of hanging the run. That is the tests' rule, not the library's:
+stopping a reading and a second `Dispose` are bounded by `StopJoinTimeout`, but
+`CloseAllManagedDevice` waits for opens in progress for as long as they take. **Test device logic
 against the fake first**; it reaches error paths that hardware cannot produce on demand.
 
 What only real hardware can show — that samples actually flow, the data path through the
