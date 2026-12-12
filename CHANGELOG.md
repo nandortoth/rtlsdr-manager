@@ -52,11 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are identical before and after. Nothing changes for consumers
 - The unit tests now cover the device and manager logic through that interface: a fake device
   that records every call, injects error codes, and drives asynchronous readings buffer by
-  buffer on its own thread. 189 tests record how the library behaves today, including every
-  device error path, both reading modes, overruns, a stop that times out and disposal, and
-  coverage of the device class rises from about 5% to over 90%. Behaviors known to be wrong
-  are recorded as they are, named as current behavior, so that each fix shows as one test
-  changing. Contributor tooling only; nothing changes for consumers
+  buffer on its own thread, imitating the device's own answers where they matter (a cancel
+  that finds no running reading is refused, a rejected tune or gain is forgotten, offset
+  tuning is refused on R82xx tuners). They cover every device error path, both reading modes,
+  overruns, a stop that times out or arrives before the reading runs, and disposal, and the
+  suite grows from 141 to 380 tests; line coverage of the library rises from about 20% to over
+  90%. Contributor tooling only; nothing changes for consumers
 
 ### Fixed
 - Stopping an asynchronous reading immediately after starting it could fail: the device

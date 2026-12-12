@@ -47,7 +47,9 @@ public class DisposalContractTests
 
         device.Dispose();
 
-        Assert.Equal(1, fake.CloseCount);
+        // Counted from the calls rather than the fake's own close count, which, like the real
+        // handle, ignores a second close and so could not show one.
+        Assert.Equal(1, fake.CountOf("Dispose"));
     }
 
     [Fact]

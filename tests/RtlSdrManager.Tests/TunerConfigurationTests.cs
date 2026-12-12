@@ -231,12 +231,27 @@ public class TunerConfigurationTests
     [Fact]
     public void OffsetTuning_IsWritten_AndReadsBack()
     {
-        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        // On a zero-IF tuner, which is where offset tuning applies.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.TunerType = TunerTypes.E4000);
 
         device.OffsetTuningMode = OffsetTuningModes.Enabled;
 
         Assert.Equal(["SetOffsetTuning(1)"], fake.Calls);
         Assert.Equal(OffsetTuningModes.Enabled, device.OffsetTuningMode);
+    }
+
+    [Theory]
+    [InlineData(TunerTypes.R820T)]
+    [InlineData(TunerTypes.R828D)]
+    public void OffsetTuning_OnAnR82xx_IsRefusedByTheDevice(TunerTypes tuner)
+    {
+        using RtlSdrManagedDevice device = TestDevices.Create(out _, f => f.TunerType = tuner);
+
+        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+            () => device.OffsetTuningMode = OffsetTuningModes.Enabled);
+
+        TestDevices.AssertMessageContains(exception, "Error code: -2, device index: 0.");
     }
 
     [Fact]

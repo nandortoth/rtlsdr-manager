@@ -16,6 +16,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -134,11 +135,11 @@ internal sealed class FakeRtlSdrDevice
     /// <summary>Overrides the number of bytes a synchronous read reports when set.</summary>
     public int? SyncReportedBytes { get; set; }
 
-    /// <summary>What <see cref="ReadAsync"/> returns after honoring a cancel.</summary>
+    /// <summary>
+    /// What <see cref="ReadAsync"/> returns after honoring a cancel. The device commonly
+    /// returns -5 here, for transfers that had already completed when the cancel came.
+    /// </summary>
     public int CanceledReadResult { get; set; }
-
-    /// <summary>What <see cref="CancelAsync"/> returns.</summary>
-    public int CancelResult { get; set; }
 
     /// <summary>
     /// When true, a cancel is recorded but not honored, so the reading keeps running: the
@@ -402,19 +403,18 @@ internal sealed class FakeRtlSdrDevice
 
     public int SetFreqCorrection(int ppm)
     {
-        if (Enter(nameof(SetFreqCorrection), out int failure, ppm))
-        {
-            return failure;
-        }
+        bool failed = Enter(nameof(SetFreqCorrection), out int failure, ppm);
 
-        // The device reports an unchanged value as -2 rather than as success.
+        // The device reports an unchanged value as -2 rather than as success, before anything
+        // else, and stores a new value before the steps that can fail: after a failure it
+        // already holds the value, and setting it again answers -2.
         if (FrequencyCorrection == ppm)
         {
             return -2;
         }
 
         FrequencyCorrection = ppm;
-        return 0;
+        return failed ? failure : 0;
     }
 
     public int GetFreqCorrection() =>
@@ -491,6 +491,18 @@ internal sealed class FakeRtlSdrDevice
             return failure;
         }
 
+        // The device refuses offset tuning on the R82xx tuners, and while direct sampling is
+        // on, in that order.
+        if (TunerType is TunerTypes.R820T or TunerTypes.R828D)
+        {
+            return -2;
+        }
+
+        if (DirectSampling != 0)
+        {
+            return -3;
+        }
+
         OffsetTuning = on;
         return 0;
     }
@@ -499,13 +511,13 @@ internal sealed class FakeRtlSdrDevice
 
     public int SetSampleRate(uint rate)
     {
-        if (Enter(nameof(SetSampleRate), out int failure, rate))
-        {
-            return failure;
-        }
+        // The device stores a rate it accepts before the register writes that can fail, so
+        // after such a failure it reports the new rate. (It refuses a rate outside its ranges
+        // before storing anything, but the library never sends one.)
+        bool failed = Enter(nameof(SetSampleRate), out int failure, rate);
 
         SampleRate = rate;
-        return 0;
+        return failed ? failure : 0;
     }
 
     public uint GetSampleRate()
@@ -623,16 +635,20 @@ internal sealed class FakeRtlSdrDevice
             return failure;
         }
 
+        // The device acts on a cancel only while a reading is running, and says so: 0 when it
+        // canceled one, -2 when there was nothing running to cancel, including a reading that
+        // has been started but is not running yet.
         lock (_sync)
         {
-            if (_readingActive)
+            if (!_readingActive)
             {
-                _cancelRequested = true;
-                Monitor.PulseAll(_sync);
+                return -2;
             }
-        }
 
-        return CancelResult;
+            _cancelRequested = true;
+            Monitor.PulseAll(_sync);
+            return 0;
+        }
     }
 
     public int SetBiasTee(int on) => Enter(nameof(SetBiasTee), out int failure, on) ? failure : 0;
@@ -720,12 +736,13 @@ internal sealed class FakeRtlSdrDevice
     /// </summary>
     private void WaitUntil(Func<bool> condition, string failure)
     {
-        DateTime deadline = DateTime.UtcNow + WaitLimit;
+        // A monotonic clock, so a wall-clock adjustment cannot stretch or cut the bound.
+        var waited = Stopwatch.StartNew();
         lock (_sync)
         {
             while (!condition())
             {
-                TimeSpan remaining = deadline - DateTime.UtcNow;
+                TimeSpan remaining = WaitLimit - waited.Elapsed;
                 if (remaining <= TimeSpan.Zero)
                 {
                     throw new TimeoutException($"Fake device: {failure} within {WaitLimit}.");

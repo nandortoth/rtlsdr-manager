@@ -80,13 +80,10 @@ public class AsyncStopAndDisposeTests
     [Fact]
     public void Stop_NonzeroCodesFromARequestedStop_AreNotAnError()
     {
-        // A requested cancel commonly reports -5 for transfers that had already completed.
+        // After a requested stop the reading commonly ends with -5, for transfers that had
+        // already completed when the cancel came. That is not a failure.
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
-            f =>
-            {
-                f.CancelResult = -5;
-                f.CanceledReadResult = -5;
-            });
+            f => f.CanceledReadResult = -5);
         device.StartReadSamplesAsync();
         fake.WaitForReading();
 
@@ -203,11 +200,16 @@ public class AsyncStopAndDisposeTests
             var exception = Assert.Throws<RtlSdrLibraryExecutionException>(device.StopReadSamplesAsync);
 
             TestDevices.AssertMessageContains(exception, "did not stop in time", "Error code: 0, device index: 0.");
-            Assert.True(fake.IsReading);
+
+            // The library still treats the reading as running: its buffer is still there, and a
+            // new reading is refused rather than started on top of it.
+            Assert.NotNull(device.AsyncBuffer);
+            Assert.Throws<RtlSdrLibraryExecutionException>(() => device.StartReadSamplesAsync());
 
             fake.IgnoreCancel = false;
             device.StopReadSamplesAsync();
             Assert.False(fake.IsReading);
+            Assert.Throws<InvalidOperationException>(() => device.AsyncBuffer);
         }
         finally
         {
@@ -223,6 +225,8 @@ public class AsyncStopAndDisposeTests
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
             f => f.IgnoreCancel = true);
         device.StopJoinTimeout = ShortStopTimeout;
+        int raised = 0;
+        device.SamplesAvailable += (_, _) => raised++;
         try
         {
             device.StartReadSamplesAsync();
@@ -230,13 +234,14 @@ public class AsyncStopAndDisposeTests
 
             device.Dispose();
 
-            Assert.Equal(0, fake.CloseCount);
+            Assert.Equal(0, fake.CountOf("Dispose"));
             var error = Assert.IsType<RtlSdrLibraryExecutionException>(device.AsyncReadException);
             TestDevices.AssertMessageContains(error, "did not stop in time");
 
-            // A late buffer still reaches a valid callback, which ignores it. Deliver throws if
-            // the callback failed.
+            // A late buffer still reaches the callback, which must ignore it: the reading was
+            // asked to stop. Deliver also throws if anything escapes the callback.
             fake.Deliver(Counter(4));
+            Assert.Equal(0, raised);
             Assert.Equal(0u, device.DroppedSamplesCount);
             Assert.Throws<ObjectDisposedException>(() => device.StartReadSamplesAsync());
         }

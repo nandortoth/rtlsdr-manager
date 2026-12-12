@@ -345,9 +345,12 @@ violating them:
 3. **Never free the device handle or the callback `GCHandle` while the worker may still be
    running.** `Dispose` deliberately leaks both if the bounded join in
    `StopReadSamplesAsync` times out — freeing them under a live callback would crash.
-4. **A nonzero return from `rtlsdr_cancel_async` is not necessarily an error.** librtlsdr
-   reports the last internal transfer code, often `-5` on a normal cancel. The
-   `_stopRequested` flag distinguishes intent.
+4. **A nonzero return from `rtlsdr_read_async` after a requested stop is not an error.** It
+   reports the last internal transfer code, often `-5` for transfers that had already
+   completed when the cancel came. The `_stopRequested` flag distinguishes intent.
+   `rtlsdr_cancel_async` itself returns `0` only when it canceled a running reading and `-2`
+   otherwise, including a reading that has been started but is not running yet; a cancel in
+   that window is lost, which is why `StopReadSamplesAsync` repeats it until the reading ends.
 5. **librtlsdr error codes are documented per function** — check the upstream source before
    assuming what a return value means. Several are non-obvious (`-2` from
    `rtlsdr_set_freq_correction` means "value unchanged", not an error).

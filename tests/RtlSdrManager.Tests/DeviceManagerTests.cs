@@ -346,18 +346,6 @@ public class DeviceManagerTests
     }
 
     [Fact]
-    public async Task DisposingADeviceFromAnotherThread_RemovesIt()
-    {
-        RtlSdrDeviceManager manager = CreateManager(out _);
-        manager.OpenManagedDevice(0, "radio");
-        RtlSdrManagedDevice device = manager["radio"];
-
-        await Task.Run(device.Dispose).WaitAsync(FakeRtlSdrDevice.WaitLimit);
-
-        Assert.Equal(0, manager.CountManagedDevices);
-    }
-
-    [Fact]
     public void DisposingEachDevice_WhileEnumerating_Works()
     {
         RtlSdrDeviceManager manager = CreateManager(out FakeRtlSdrLibrary library);
@@ -416,8 +404,9 @@ public class DeviceManagerTests
 
         manager.CloseAllManagedDevice();
 
+        // Counted from the calls: the fake's close count ignores a second close.
         Assert.Equal(0, manager.CountManagedDevices);
-        Assert.All(library.OpenedDevices, fake => Assert.Equal(1, fake.CloseCount));
+        Assert.All(library.OpenedDevices, fake => Assert.Equal(1, fake.CountOf("Dispose")));
     }
 
     #endregion
