@@ -121,14 +121,28 @@ public class TunerConfigurationTests
     }
 
     [Fact]
-    public void TunerBandwidth_InManualModeBeforeAnyIsSet_ReadsZero_CurrentBehavior()
+    public void TunerBandwidth_InManualModeBeforeAnyIsSet_Throws()
     {
-        // Known inconsistency, to be changed in 0.9.0: the other getters with nothing set yet
-        // throw, while this one reports 0 Hz, which the device is not actually using.
+        // It used to report 0 Hz, which the device was not using; the other getters with
+        // nothing set yet throw.
         using RtlSdrManagedDevice device = TestDevices.Create(out _);
         device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
 
-        Assert.Equal(Frequency.FromHz(0u), device.TunerBandwidth);
+        var exception = Assert.Throws<InvalidOperationException>(() => device.TunerBandwidth);
+
+        TestDevices.AssertMessageContains(exception, "Set TunerBandwidth first.", "Device index: 0.");
+    }
+
+    [Fact]
+    public void TunerBandwidth_FirstWriteRejectedByTheDevice_LeavesNothingToRead()
+    {
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
+        device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
+        fake.Fail(SetTunerBandwidth, -1);
+
+        Assert.Throws<RtlSdrLibraryExecutionException>(() => device.TunerBandwidth = Frequency.FromMHz(1));
+
+        Assert.Throws<InvalidOperationException>(() => device.TunerBandwidth);
     }
 
     [Fact]
@@ -193,7 +207,7 @@ public class TunerConfigurationTests
         device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Automatic;
         device.TunerBandwidthSelectionMode = TunerBandwidthSelectionModes.Manual;
 
-        Assert.Equal(Frequency.FromHz(0u), device.TunerBandwidth);
+        Assert.Throws<InvalidOperationException>(() => device.TunerBandwidth);
     }
 
     #endregion

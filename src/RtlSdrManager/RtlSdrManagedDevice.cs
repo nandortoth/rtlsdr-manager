@@ -83,9 +83,10 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     private TunerBandwidthSelectionModes _tunerBandwidthSelectionMode;
 
     /// <summary>
-    /// Tuner bandwidth of the RTL-SDR device.
+    /// Tuner bandwidth last written in manual mode, or null when none has been written since
+    /// manual mode was selected. The device cannot report it, so this is the only record.
     /// </summary>
-    private Frequency _tunerBandwidth;
+    private Frequency? _tunerBandwidth;
 
     /// <summary>
     /// Enablement of KerberosSDR functionalities.
@@ -259,17 +260,18 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// FrequencyDitheringModes, GPIOStates.
     /// Once it is enabled, it cannot be disabled.
     /// </summary>
-    /// <exception cref="RtlSdrLibraryExecutionException"></exception>
+    /// <exception cref="InvalidOperationException">Thrown when disabling it after it was enabled.</exception>
     public KerberosSDRModes KerberosSDRMode
     {
         get => _kerberosSDRMode;
         set
         {
-            // KerberosSDR functionalities cannot be disabled once it is enabled.
+            // KerberosSDR functionalities cannot be disabled once it is enabled. A usage error,
+            // not a device failure: the device is never asked.
             if (_kerberosSDRMode == KerberosSDRModes.Enabled &&
                 value == KerberosSDRModes.Disabled)
             {
-                throw new RtlSdrLibraryExecutionException(
+                throw new InvalidOperationException(
                     "KerberosSDR functionalities cannot be disabled once it is enabled. " +
                     $"Device index: {DeviceInfo.Index}.");
             }
@@ -626,8 +628,9 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
 
                 // Manual.
                 case TunerBandwidthSelectionModes.Manual:
-                    // Set the bandwidth to zero.
-                    _tunerBandwidth = new Frequency(0);
+                    // Nothing is written to the device, which keeps its current bandwidth
+                    // until TunerBandwidth is set; until then there is no bandwidth to report.
+                    _tunerBandwidth = null;
                     break;
             }
 
@@ -639,8 +642,14 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// <summary>
     /// Set the tuner bandwidth for the device.
     /// </summary>
-    /// <exception cref="InvalidOperationException">Thrown when automatic tuner bandwidth selection mode is enabled.</exception>
-    /// <exception cref="RtlSdrLibraryExecutionException"></exception>
+    /// <remarks>
+    /// Available in manual bandwidth selection mode only. Selecting manual mode does not
+    /// change the device's bandwidth, so there is nothing to read until a bandwidth has been
+    /// set; reading it before then throws.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when automatic tuner bandwidth selection mode is enabled,
+    /// or when reading it before a bandwidth has been set in manual mode.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the bandwidth.</exception>
     public Frequency TunerBandwidth
     {
         get
@@ -654,8 +663,18 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
                     $"Device index: {DeviceInfo.Index}.");
             }
 
+            // Manual mode was selected but no bandwidth written since: reporting 0 Hz would
+            // describe something the device is not doing.
+            if (_tunerBandwidth is not Frequency bandwidth)
+            {
+                throw new InvalidOperationException(
+                    "No tuner bandwidth has been set since manual selection mode was chosen, so " +
+                    "there is nothing to read. Set TunerBandwidth first. " +
+                    $"Device index: {DeviceInfo.Index}.");
+            }
+
             // Return the current settings.
-            return _tunerBandwidth;
+            return bandwidth;
         }
         set
         {
@@ -1124,28 +1143,44 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// Can be used only with the modified RTL-SDR library for KerberosSDR:
     /// https://github.com/rtlsdrblog/rtl-sdr-kerberos/
     /// </summary>
-    /// <exception cref="RtlSdrLibraryExecutionException"></exception>
+    /// <remarks>
+    /// Reads <see cref="FrequencyDitheringModes.NotSet"/> until a value has been set, because
+    /// the device cannot report it. Only <see cref="FrequencyDitheringModes.Disabled"/> and
+    /// <see cref="FrequencyDitheringModes.Enabled"/> can be set.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when setting a value other than Disabled or Enabled.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when KerberosSDR mode is not enabled, or the tuner is not an R820T.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the mode, or its tuner is not recognized.</exception>
     public FrequencyDitheringModes FrequencyDitheringMode
     {
         get => _frequencyDitheringMode;
         set
         {
-            // This property can be used if the KerberosSDR mode is enabled and R820T is used.
-            if (KerberosSDRMode == KerberosSDRModes.Disabled ||
-                TunerType != TunerTypes.R820T)
+            // Checked first, as an argument. NotSet only describes the state before anything
+            // was written, and any other value would reach the device unchecked.
+            if (value is not (FrequencyDitheringModes.Disabled or FrequencyDitheringModes.Enabled))
             {
-                throw new RtlSdrLibraryExecutionException(
-                    "FrequencyDitheringMode property can be used if the KerberosSDR mode is enabled and " +
-                    $"R820T is used. Tuner Type: {TunerType}, KerberosSDRMode: {KerberosSDRMode}, " +
-                    $"device index: {DeviceInfo.Index}.");
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    "Only FrequencyDitheringModes.Disabled and Enabled can be set; NotSet means " +
+                    "that no mode has been set yet.");
             }
 
-            // The NotSet value cannot be used, it is for internal usage.
-            if (value == FrequencyDitheringModes.NotSet)
+            // Usage errors rather than device failures: the device is never asked. The tuner is
+            // read only once KerberosSDR mode is known to be enabled, so an unrecognized tuner
+            // cannot replace this message with its own.
+            if (KerberosSDRMode == KerberosSDRModes.Disabled)
             {
-                throw new RtlSdrLibraryExecutionException(
-                    "FrequencyDitheringMode.NotSet value cannot be used, it is for internal usage. " +
+                throw new InvalidOperationException(
+                    "FrequencyDitheringMode can be set only when KerberosSDRMode is enabled. " +
                     $"Device index: {DeviceInfo.Index}.");
+            }
+
+            TunerTypes tuner = TunerType;
+            if (tuner != TunerTypes.R820T)
+            {
+                throw new InvalidOperationException(
+                    "FrequencyDitheringMode can be set only on an R820T tuner. " +
+                    $"Tuner Type: {tuner}, device index: {DeviceInfo.Index}.");
             }
 
             // Set the new value on the device.
@@ -1332,16 +1367,23 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
     /// Can be used only with the modified RTL-SDR library for KerberosSDR:
     /// https://github.com/rtlsdrblog/rtl-sdr-kerberos/
     /// </summary>
-    /// <param name="gpio">The GPIO pin to.</param>
+    /// <param name="gpio">The GPIO pin to set (0..7).</param>
     /// <param name="mode">Enabled, Disabled</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when the GPIO pin is outside 0..7.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when KerberosSDR mode is not enabled, or the tuner is not an R820T.</exception>
+    /// <exception cref="RtlSdrLibraryExecutionException">Thrown when the device rejects the request.</exception>
     public void SetGPIO(int gpio, GPIOModes mode)
     {
-        // This property can be used if the KerberosSDR mode is enabled and R820T is used.
+        // The argument first, the same check and exception as SetBiasTeeGPIO.
+        ValidateGpioPin(gpio);
+
+        // This method can be used if the KerberosSDR mode is enabled and R820T is used. Both
+        // are usage errors rather than device failures: the device is never asked.
         if (KerberosSDRMode == KerberosSDRModes.Disabled)
         {
-            throw new RtlSdrLibraryExecutionException(
-                "SetGPIO method can be used if the KerberosSDR mode is enabled. " +
-                $"KerberosSDRMode: {KerberosSDRMode}, device index: {DeviceInfo.Index}.");
+            throw new InvalidOperationException(
+                "SetGPIO can be used only when KerberosSDRMode is enabled. " +
+                $"Device index: {DeviceInfo.Index}.");
         }
 
         // This method can be executed if R820T is used.
@@ -1349,19 +1391,12 @@ public sealed partial class RtlSdrManagedDevice : IDisposable
         // belong to the demodulator rather than the tuner. The same reasoning probably
         // applies here, but this method targets the KerberosSDR fork's entry point, which
         // is not available to verify against. The guard stays until it can be checked.
-        if (TunerType != TunerTypes.R820T)
+        TunerTypes tuner = TunerType;
+        if (tuner != TunerTypes.R820T)
         {
-            throw new RtlSdrLibraryExecutionException(
-                "SetGPIO can be executed if R820T is used. " +
-                $"Tuner Type: {TunerType}, device index: {DeviceInfo.Index}.");
-        }
-
-        // Check the GPIO number. R820T has 8 GPIO (0..7).
-        if (gpio is < 0 or > 7)
-        {
-            throw new RtlSdrLibraryExecutionException(
-                "Wrong GPIO is used. R820T has 8 GPIO (0..7)." +
-                $"GPIO: {gpio}, device index: {DeviceInfo.Index}.");
+            throw new InvalidOperationException(
+                "SetGPIO can be used only on an R820T tuner. " +
+                $"Tuner Type: {tuner}, device index: {DeviceInfo.Index}.");
         }
 
         // Set the new value on the device.

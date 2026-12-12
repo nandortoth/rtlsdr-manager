@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   device can no longer be looked up by name, so keep your own reference to it if you need its
   `AsyncReadException` afterward. Disposing from another thread is safe for the manager, and
   so is disposing devices while enumerating it; `CloseAllManagedDevice` is unaffected
+- **BREAKING**: mistakes in using the KerberosSDR features are now reported as usage errors
+  instead of device failures, since the device is never asked. Disabling `KerberosSDRMode`
+  after enabling it, and setting `FrequencyDitheringMode` or calling `SetGPIO` without
+  KerberosSDR mode or on a tuner other than the R820T, now throw `InvalidOperationException`
+  rather than `RtlSdrLibraryExecutionException`. Setting `FrequencyDitheringMode` to anything
+  but `Disabled` or `Enabled` throws `ArgumentOutOfRangeException`, as does `SetGPIO` with a
+  pin outside 0 to 7, which is now checked first, the same way `SetBiasTeeGPIO` does
+- **BREAKING**: reading `TunerBandwidth` in manual selection mode before a bandwidth has been
+  set throws `InvalidOperationException`, like the other properties with nothing set yet. It
+  used to report 0 Hz, which was not what the device was using: selecting manual mode does not
+  change the device's bandwidth
 - Every call into the native library now goes through an internal interface, so the unit tests
   can substitute a fake device and cover the device and manager logic without hardware. The
   production implementation forwards each call unchanged, with the same arguments, order and
@@ -48,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not be duplicated, it redirected them anyway with nothing to restore them from, so
   console output stayed hidden for the rest of the process. Suppression is now skipped in both
   cases, with nothing left open and nothing left redirected
+- Setting `FrequencyDitheringMode` without KerberosSDR mode on a device whose tuner is not
+  recognized reported the unrecognized tuner instead of the missing KerberosSDR mode, because
+  composing the message read the tuner type
 
 ## [0.8.2] - 2026-10-10
 

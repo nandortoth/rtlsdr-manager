@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see http://www.gnu.org/licenses.
 
+using System;
 using RtlSdrManager.Exceptions;
 using RtlSdrManager.Hardware;
 using RtlSdrManager.Modes;
@@ -52,12 +53,12 @@ public class KerberosTests
     }
 
     [Fact]
-    public void KerberosMode_CannotBeDisabledOnceEnabled_CurrentExceptionType()
+    public void KerberosMode_CannotBeDisabledOnceEnabled()
     {
-        // Known inconsistency, to be changed in 0.9.0: a usage error reported as a device failure.
+        // A usage error, which used to be reported as a device failure.
         using RtlSdrManagedDevice device = CreateKerberos(out _);
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+        var exception = Assert.Throws<InvalidOperationException>(
             () => device.KerberosSDRMode = KerberosSDRModes.Disabled);
 
         TestDevices.AssertMessageContains(exception, "cannot be disabled once it is enabled");
@@ -69,40 +70,58 @@ public class KerberosTests
     #region Frequency dithering
 
     [Fact]
-    public void Dithering_WithoutKerberosMode_Throws_CurrentExceptionType()
+    public void Dithering_WithoutKerberosMode_IsAUsageError()
     {
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+        var exception = Assert.Throws<InvalidOperationException>(
             () => device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled);
 
-        TestDevices.AssertMessageContains(exception, "KerberosSDR mode is enabled", "KerberosSDRMode: Disabled");
+        TestDevices.AssertMessageContains(exception, "only when KerberosSDRMode is enabled", "Device index: 0.");
         Assert.Equal(0, fake.CountOf(SetDithering));
     }
 
     [Fact]
-    public void Dithering_OnATunerOtherThanTheR820T_Throws_CurrentExceptionType()
+    public void Dithering_WithoutKerberosMode_OnAnUnknownTuner_ReportsTheKerberosError()
+    {
+        // The message used to read the tuner type, so an unrecognized tuner replaced this
+        // error with its own.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
+            f => f.TunerType = TunerTypes.Unknown);
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled);
+
+        TestDevices.AssertMessageContains(exception, "only when KerberosSDRMode is enabled");
+        Assert.Equal(0, fake.CountOf(nameof(FakeRtlSdrDevice.GetTunerType)));
+    }
+
+    [Fact]
+    public void Dithering_OnATunerOtherThanTheR820T_IsAUsageError()
     {
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
             f => f.TunerType = TunerTypes.E4000);
         device.KerberosSDRMode = KerberosSDRModes.Enabled;
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
+        var exception = Assert.Throws<InvalidOperationException>(
             () => device.FrequencyDitheringMode = FrequencyDitheringModes.Disabled);
 
-        TestDevices.AssertMessageContains(exception, "Tuner Type: E4000");
+        TestDevices.AssertMessageContains(exception, "only on an R820T tuner", "Tuner Type: E4000");
         Assert.Equal(0, fake.CountOf(SetDithering));
     }
 
-    [Fact]
-    public void Dithering_NotSet_IsRefused_CurrentExceptionType()
+    [Theory]
+    [InlineData(FrequencyDitheringModes.NotSet)]
+    [InlineData((FrequencyDitheringModes)7)]
+    public void Dithering_ValuesOtherThanDisabledOrEnabled_AreRejectedAsArguments(FrequencyDitheringModes mode)
     {
-        using RtlSdrManagedDevice device = CreateKerberos(out FakeRtlSdrDevice fake);
+        // Checked before anything else, so the answer does not depend on the device's state.
+        using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(
-            () => device.FrequencyDitheringMode = FrequencyDitheringModes.NotSet);
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() => device.FrequencyDitheringMode = mode);
 
-        TestDevices.AssertMessageContains(exception, "NotSet value cannot be used");
+        Assert.Equal("value", exception.ParamName);
+        Assert.Equal(mode, exception.ActualValue);
         Assert.Equal(0, fake.CountOf(SetDithering));
     }
 

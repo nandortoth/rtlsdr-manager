@@ -97,43 +97,43 @@ public class GpioAndBiasTeeTests
     #region Generic GPIO (KerberosSDR)
 
     [Fact]
-    public void SetGpio_WithoutKerberosMode_Throws_CurrentExceptionType()
+    public void SetGpio_WithoutKerberosMode_IsAUsageError()
     {
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(() => device.SetGPIO(2, GPIOModes.Enabled));
+        var exception = Assert.Throws<InvalidOperationException>(() => device.SetGPIO(2, GPIOModes.Enabled));
 
-        TestDevices.AssertMessageContains(exception, "KerberosSDR mode is enabled");
+        TestDevices.AssertMessageContains(exception, "only when KerberosSDRMode is enabled", "Device index: 0.");
         Assert.Equal(0, fake.CountOf(SetGpio));
     }
 
     [Fact]
-    public void SetGpio_OnATunerOtherThanTheR820T_Throws_CurrentExceptionType()
+    public void SetGpio_OnATunerOtherThanTheR820T_IsAUsageError()
     {
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake,
             f => f.TunerType = TunerTypes.R828D);
         device.KerberosSDRMode = KerberosSDRModes.Enabled;
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(() => device.SetGPIO(2, GPIOModes.Enabled));
+        var exception = Assert.Throws<InvalidOperationException>(() => device.SetGPIO(2, GPIOModes.Enabled));
 
-        TestDevices.AssertMessageContains(exception, "if R820T is used", "Tuner Type: R828D");
+        TestDevices.AssertMessageContains(exception, "only on an R820T tuner", "Tuner Type: R828D");
         Assert.Equal(0, fake.CountOf(SetGpio));
     }
 
     [Theory]
     [InlineData(-1)]
     [InlineData(8)]
-    public void SetGpio_PinOutOfRange_Throws_CurrentExceptionType(int gpio)
+    public void SetGpio_PinOutOfRange_IsRejectedAsAnArgument_BeforeAnythingElse(int gpio)
     {
-        // Known inconsistency, to be changed in 0.9.0: SetBiasTeeGPIO reports a bad pin as
-        // ArgumentOutOfRangeException, this method as a device failure.
+        // The same check and exception as SetBiasTeeGPIO; it used to be reported as a device
+        // failure, and only after the KerberosSDR and tuner checks had passed.
         using RtlSdrManagedDevice device = TestDevices.Create(out FakeRtlSdrDevice fake);
-        device.KerberosSDRMode = KerberosSDRModes.Enabled;
 
-        var exception = Assert.Throws<RtlSdrLibraryExecutionException>(() => device.SetGPIO(gpio, GPIOModes.Enabled));
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() => device.SetGPIO(gpio, GPIOModes.Enabled));
 
-        TestDevices.AssertMessageContains(exception, "Wrong GPIO is used", $"GPIO: {gpio}");
-        Assert.Equal(0, fake.CountOf(SetGpio));
+        Assert.Equal("gpio", exception.ParamName);
+        Assert.Equal(gpio, exception.ActualValue);
+        Assert.Empty(fake.Calls);
     }
 
     [Fact]
