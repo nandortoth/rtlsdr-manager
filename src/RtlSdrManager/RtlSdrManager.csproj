@@ -10,9 +10,9 @@
 
     <!-- Assembly Information -->
     <PropertyGroup>
-        <Version>0.9.0</Version>
-        <FileVersion>0.9.0.0</FileVersion>
-        <AssemblyVersion>0.9.0.0</AssemblyVersion>
+        <Version>0.9.1</Version>
+        <FileVersion>0.9.1.0</FileVersion>
+        <AssemblyVersion>0.9.1.0</AssemblyVersion>
         <Authors>Nandor Toth</Authors>
         <Company>Nandor Toth</Company>
         <Product>RTL-SDR Manager Library for .NET</Product>
@@ -46,59 +46,13 @@
     <!-- Release Notes -->
     <PropertyGroup>
         <PackageReleaseNotes>
-            v0.9.0 (2026-12-12):
-
-            BREAKING (none is caught by the compiler; see "Upgrading to 0.9.0 from 0.8.x"
-            at https://github.com/nandortoth/rtlsdr-manager/blob/master/CHANGELOG.md#upgrading-to-090-from-08x):
-            - Disposing a device removes it from RtlSdrDeviceManager and frees its friendly
-              name, so closing it through the manager afterward throws ArgumentException.
-              Close a device one way or the other, not both.
-            - Usage mistakes with KerberosSDRMode, FrequencyDitheringMode and SetGPIO throw
-              InvalidOperationException or ArgumentOutOfRangeException instead of
-              RtlSdrLibraryExecutionException.
-            - Reading TunerBandwidth right after switching to manual mode throws
-              InvalidOperationException until a bandwidth has been set, instead of
-              returning 0 Hz.
-            - If RTLSDR_LIBRARY_PATH names a file that does not exist, does not load, or is
-              not librtlsdr, the first use of RtlSdrDeviceManager.Instance throws
-              DllNotFoundException instead of quietly using the installed library.
-            - Enabling OffsetTuningMode on an R820T or R828D tuner, or changing it while
-              direct sampling is active, throws InvalidOperationException instead of a device
-              failure. Disabling it on those tuners now does nothing.
-
-            CHANGED:
-            - RtlSdrDeviceManager can be used from several threads: devices can be opened,
-              looked up, enumerated, closed and disposed concurrently, and
-              CloseAllManagedDevice also closes a device still being opened.
+            v0.9.1 (2026-12-13):
 
             FIXED:
-            - Stopping an asynchronous reading immediately after starting it could time out,
-              and Dispose then left the device open and streaming.
-            - FrequencyDitheringMode always read back as NotSet.
-            - After a rejected write, TunerGain, SampleRate, CenterFrequency (with direct
-              sampling) and FrequencyCorrection reported values the device was not using;
-              they now throw until a write succeeds. That includes the center frequency after
-              any failed setting that re-applies it. Retrying a rejected FrequencyCorrection
-              reported success without applying it; it now throws.
-            - TunerGain kept reporting the old gain after manual gain mode was selected again,
-              although the R820T and R828D change their gain then. Set TunerGain after
-              selecting manual mode.
-            - A device whose initial configuration failed was left open, and the error named
-              device index 0 whichever device it was.
-            - The asynchronous buffer declared an overrun one step early, so it could never
-              hold MaxAsyncBufferSize samples.
-            - RtlSdrDeviceManager.Instance remembered a failed first access for the rest of
-              the process.
-            - Console output suppression could leak file descriptors, or leave console output
-              hidden for the rest of the process.
-            - Disposing the same device from two threads at once could record a spurious
-              error or throw; the second call now waits until the device is closed.
-            - Stopping or disposing a device from a SamplesAvailable handler blocked the
-              reading for the whole stop timeout, then failed and left a disposed device open.
-              Both now return at once, from the device's own handler or another device's, and
-              the device is closed once its reading has ended.
-            - An unexpected exception on the reading thread terminated the process; it is now
-              recorded in AsyncReadException.
+            - The native library is found on Ubuntu 24.04 and Fedora, which install it as
+              librtlsdr.so.2 and have no librtlsdr.so.0. Before, it was found there only with
+              the development package installed or RTLSDR_LIBRARY_PATH set, so applications
+              depending on the runtime package alone reported it missing.
 
             KNOWN LIMITATION:
             - Ending an asynchronous reading can terminate the process. The native library

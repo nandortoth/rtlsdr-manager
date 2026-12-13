@@ -15,6 +15,7 @@
 // along with this program.  If not, see http://www.gnu.org/licenses.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using RtlSdrManager.Interop;
@@ -239,6 +240,20 @@ public class LibResolverTests
     }
 
     [Fact]
+    public void OnLinux_ASystemWithOnlySoname2_FindsIt()
+    {
+        // Ubuntu 24.04 and Fedora install the runtime library only under this name; without a
+        // development package the standard resolution finds nothing.
+        const string Soname2 = "/usr/lib/aarch64-linux-gnu/librtlsdr.so.2";
+        var loader = new FakeNativeLibraryLoader();
+        loader.ExistingFiles.Add(Soname2);
+        loader.Loadable[Soname2] = FallbackHandle;
+
+        Assert.Equal(FallbackHandle, Resolve(loader, OSPlatform.Linux));
+        Assert.Equal(["default", Soname2], loader.LoadAttempts);
+    }
+
+    [Fact]
     public void NothingFound_ReturnsZero_SoTheRuntimeReportsItMissing()
     {
         var loader = new FakeNativeLibraryLoader();
@@ -279,12 +294,52 @@ public class LibResolverTests
         LibResolver.FallbackLocations locations = LibResolver.GetFallbackLocations(OSPlatform.Linux);
 
         Assert.True(locations.MustExist);
-        Assert.Equal(16, locations.Paths.Count);
+        Assert.Equal(24, locations.Paths.Count);
         Assert.Equal("/usr/lib/librtlsdr.so", locations.Paths[0]);
         Assert.Contains("/usr/lib/x86_64-linux-gnu/librtlsdr.so.0", locations.Paths);
         Assert.Contains("/usr/lib/aarch64-linux-gnu/librtlsdr.so.0", locations.Paths);
         Assert.Contains("/usr/lib/arm-linux-gnueabihf/librtlsdr.so.0", locations.Paths);
+        Assert.Contains("/usr/lib/x86_64-linux-gnu/librtlsdr.so.2", locations.Paths);
+        Assert.Contains("/usr/lib/aarch64-linux-gnu/librtlsdr.so.2", locations.Paths);
+        Assert.Contains("/usr/lib/arm-linux-gnueabihf/librtlsdr.so.2", locations.Paths);
         Assert.All(locations.Paths, path => Assert.StartsWith("/", path, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/usr/lib")]
+    [InlineData("/usr/local/lib")]
+    [InlineData("/usr/lib64")]
+    [InlineData("/usr/lib/x86_64-linux-gnu")]
+    [InlineData("/usr/lib/aarch64-linux-gnu")]
+    [InlineData("/usr/lib/arm-linux-gnueabihf")]
+    [InlineData("/lib")]
+    [InlineData("/usr/local/lib64")]
+    public void LinuxLocations_TryTheUsualNamesBeforeSoname2_InEachDirectory(string directory)
+    {
+        // A system with more than one of these names resolves to the same file it did before
+        // librtlsdr.so.2 was added.
+        IReadOnlyList<string> paths = LibResolver.GetFallbackLocations(OSPlatform.Linux).Paths;
+
+        int unversioned = IndexOf(paths, $"{directory}/librtlsdr.so");
+        int soname0 = IndexOf(paths, $"{directory}/librtlsdr.so.0");
+        int soname2 = IndexOf(paths, $"{directory}/librtlsdr.so.2");
+
+        Assert.True(unversioned < soname0, $"{directory}: librtlsdr.so must come before librtlsdr.so.0");
+        Assert.True(soname0 < soname2, $"{directory}: librtlsdr.so.0 must come before librtlsdr.so.2");
+
+        static int IndexOf(IReadOnlyList<string> paths, string path)
+        {
+            for (int i = 0; i < paths.Count; i++)
+            {
+                if (paths[i] == path)
+                {
+                    return i;
+                }
+            }
+
+            Assert.Fail($"{path} is not among the Linux install locations");
+            return -1;
+        }
     }
 
     [Fact]

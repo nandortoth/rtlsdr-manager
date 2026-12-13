@@ -282,24 +282,36 @@ internal static class LibResolver
 
         if (platform == OSPlatform.Linux)
         {
+            // Each directory is tried for the unversioned name a development package installs,
+            // then the runtime library's own name. That name is librtlsdr.so.0 on most
+            // distributions; the 2.0.1 release names it librtlsdr.so.2, with identical exports,
+            // and Ubuntu 24.04 and Fedora ship it that way, with no .so.0 at all.
             return new FallbackLocations(
             [
                 "/usr/lib/librtlsdr.so",
                 "/usr/lib/librtlsdr.so.0",
+                "/usr/lib/librtlsdr.so.2",
                 "/usr/local/lib/librtlsdr.so",
                 "/usr/local/lib/librtlsdr.so.0",
+                "/usr/local/lib/librtlsdr.so.2",
                 "/usr/lib64/librtlsdr.so",                       // RedHat/Fedora x86_64
                 "/usr/lib64/librtlsdr.so.0",
+                "/usr/lib64/librtlsdr.so.2",
                 "/usr/lib/x86_64-linux-gnu/librtlsdr.so",        // Debian/Ubuntu x86_64
                 "/usr/lib/x86_64-linux-gnu/librtlsdr.so.0",
+                "/usr/lib/x86_64-linux-gnu/librtlsdr.so.2",
                 "/usr/lib/aarch64-linux-gnu/librtlsdr.so",       // Debian/Ubuntu aarch64
                 "/usr/lib/aarch64-linux-gnu/librtlsdr.so.0",
+                "/usr/lib/aarch64-linux-gnu/librtlsdr.so.2",
                 "/usr/lib/arm-linux-gnueabihf/librtlsdr.so",     // Debian/Ubuntu armhf (RPi 32-bit)
                 "/usr/lib/arm-linux-gnueabihf/librtlsdr.so.0",
+                "/usr/lib/arm-linux-gnueabihf/librtlsdr.so.2",
                 "/lib/librtlsdr.so",                             // Alpine/minimal distros
                 "/lib/librtlsdr.so.0",
+                "/lib/librtlsdr.so.2",
                 "/usr/local/lib64/librtlsdr.so",                 // RedHat/Fedora/SUSE local
-                "/usr/local/lib64/librtlsdr.so.0"
+                "/usr/local/lib64/librtlsdr.so.0",
+                "/usr/local/lib64/librtlsdr.so.2"
             ], MustExist: true);
         }
 

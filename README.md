@@ -41,7 +41,7 @@ dotnet add package RtlSdrManager
 Install-Package RtlSdrManager
 
 # PackageReference (in .csproj)
-<PackageReference Include="RtlSdrManager" Version="0.9.0" />
+<PackageReference Include="RtlSdrManager" Version="0.9.1" />
 ```
 
 **Upgrading from 0.8.x?** Five breaking changes are not caught by the compiler. Read
@@ -69,13 +69,21 @@ choco install rtl-sdr
 sudo apt-get install librtlsdr-dev
 ```
 
+Applications only need the runtime package: `librtlsdr0`, or `librtlsdr2` on Ubuntu 24.04,
+which has no `librtlsdr0`.
+
+**Linux (Fedora):**
+```bash
+sudo dnf install rtl-sdr
+```
+
 **macOS:**
 ```bash
 brew install librtlsdr
 ```
 
 **Using a specific build:** set `RTLSDR_LIBRARY_PATH` to the full path of a `librtlsdr` file to
-load that one instead of the installed library. If the variable is set but the file is missing
+load that one instead of the installed library. If the variable is set but the file is missing,
 cannot be loaded, or is not `librtlsdr`, the first use of `RtlSdrDeviceManager.Instance` fails
 with a `DllNotFoundException` that names the path and the reason; it does not fall back to the
 installed library. A relative path is resolved against the current directory.
